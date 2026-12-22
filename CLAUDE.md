@@ -56,15 +56,20 @@ it when you change something it states.
   names.
 - `scripts/setup.sh --host-ollama` (and `--host-port`) points the model-proxy at a model server running on the host
   computer instead of the `omp-ollama` container. See `docs/content/guides/running-omp.md`.
-- **macOS** (Apple Silicon, Podman machine 4 CPUs and 6 GiB, bash 3.2): the last full smoke-test run passed 42 checks
-  with 0 failed and 0 skipped. It ran before the rename, so run it again before you quote it.
+- **macOS** (Apple Silicon, Podman machine 6 CPUs and 10 GiB, bash 3.2): the latest full run, on 2026-12-22 after the
+  rename and from a clean start, passed 42 checks with 0 failed and 0 skipped. Ollama ran in a container in the Podman
+  machine (started with the documented command, including `OLLAMA_KEEP_ALIVE=30m`); `--host-ollama` was not part of it.
+  Later that day four more full runs each passed 42 checks: LM Studio on the Mac with `qwen2.5:3b` and `qwen2.5:7b`
+  (`AGENT_AIRLOCK_SMOKE_HOST_PORT=1234`), and the Ollama container with `qwen2.5:3b` and `qwen2.5:7b`. The 7b container
+  run first failed the hello job (Ollama runners killed, probably memory with two models loaded) and passed on a rerun
+  with `OLLAMA_MAX_LOADED_MODELS=1`; one run, so the cause is likely but not proven.
+  `tests/entrypoint-test.sh` (the smoke test never runs it): 9 passed, 0 failed, run the same day.
 - **Linux** (NixOS 26.05, rootless Podman 5.8.8): all 42 checks passed, but over two runs (41 passed and 1 failed on a
   typo in a scratch file, then the spelling check on its own). Hello job 147 to 188 s.
 - **WSL2: never run.** It will be tested at the first install on a Windows machine. Keep the docs saying "not run"
   until then.
 - Still open: check what the Linux run left behind (`omp-*` pods and volumes it disturbed, an odd "Exited 292 years
-  ago" proxy container); optionally do one clean full run for a literal 42/42, and one that starts `omp-ollama` with
-  the documented command including `OLLAMA_KEEP_ALIVE=30m`.
+  ago" proxy container). A literal 42/42 in one Linux run is also still open.
 
 ## Model performance (`qwen2.5:3b`, CPU only, single runs on a 4-CPU Mac VM)
 
@@ -99,5 +104,6 @@ background task's own "completed" message.
 - Code is written "for dummies": plain words, small named steps, a short "in plain words" header on scripts, and
   `# Why:` comments on smoke-test checks.
 - Docs lines stay under 120 characters and `typos` must pass (the smoke test checks it). Callouts in `docs/` use
-  `!!! note` (Zensical shows GitHub-style `> [!NOTE]` as a plain quote); `README.md` uses `> [!NOTE]`, which GitHub renders.
+  `!!! note` (Zensical shows GitHub-style `> [!NOTE]` as a plain quote); `README.md` uses `> [!NOTE]`, which GitHub
+  renders.
 </IMPORTANT>

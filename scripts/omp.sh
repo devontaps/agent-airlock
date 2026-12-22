@@ -19,7 +19,7 @@
 #   AGENT_AIRLOCK_SESSION_SIZE   memory for the session, e.g. 2g (default: 1g)
 #   AGENT_AIRLOCK_STATE_VOLUME   the volume that keeps omp's settings (default: omp-state)
 #   AGENT_AIRLOCK_HELPER_MODEL   the model for sub-agents and reviewers, e.g.
-#                                model-proxy/qwen2.5-coder:7b (default: model-proxy/qwen2.5:3b)
+#                                model-proxy/qwen2.5:7b (default: model-proxy/qwen2.5:3b)
 #   AGENT_AIRLOCK_IMAGE          the image to run (default: localhost/agent-airlock;
 #                                a name with "browser" in it gets more shared memory)
 #
@@ -204,7 +204,7 @@ args=(
 helper_model="${AGENT_AIRLOCK_HELPER_MODEL:-}"
 if [ -n "$helper_model" ]; then
   if ! [[ "$helper_model" =~ ^model-proxy/[A-Za-z0-9][A-Za-z0-9_.:-]*$ ]]; then
-    say "AGENT_AIRLOCK_HELPER_MODEL is \"$helper_model\", which is not a model name. Use model-proxy/ followed by the model's name, for example model-proxy/qwen2.5-coder:7b."
+    say "AGENT_AIRLOCK_HELPER_MODEL is \"$helper_model\", which is not a model name. Use model-proxy/ followed by the model's name, for example model-proxy/qwen2.5:7b."
     exit 1
   fi
   args+=(--env="PI_SMOL_MODEL=$helper_model" --env="PI_SLOW_MODEL=$helper_model")

@@ -41,9 +41,13 @@ Podman inside the WSL distribution. On any other system the scripts stop with a 
 or WSL2.
 
 !!! note
-    **Verified:** on macOS (Apple Silicon, Podman machine with 4 CPUs and 6 GiB, stock bash 3.2, BSD tools) the full
-    smoke test passes with the platform layer: 42 passed, 0 failed, 0 skipped, out of 42 checks (run on 2026-12-15,
-    before the project was renamed to agent-airlock; not repeated since). The Podman hints were tested with a
+    **Verified:** on macOS (Apple Silicon, Podman machine with 6 CPUs and 10 GiB, stock bash 3.2, BSD tools) the full
+    smoke test passes: 42 passed, 0 failed, 0 skipped, out of 42 checks (run on 2026-12-22 from a clean start: every
+    image rebuilt, the models volume empty and `qwen2.5:3b` pulled again, Ollama started with the command on this
+    page, running in a container inside the Podman machine). A model server on the Mac (`--host-ollama`) was not part
+    of that run. Later the same day, four more full runs each passed 42 of 42: LM Studio on the Mac with `qwen2.5:3b`
+    and with `qwen2.5:7b`, and the Ollama container with `qwen2.5:3b` and with `qwen2.5:7b` (the last one only on the
+    rerun with `OLLAMA_MAX_LOADED_MODELS=1`; the first try failed the hello job). The Podman hints were tested with a
     stand-in `podman`.
 
     **Linux:** on NixOS 26.05 (rootless Podman 5.8.8, bash 5.3.9, `typos` and util-linux `script` installed) every one
@@ -98,6 +102,11 @@ text instead of using it. Pull a bigger model for real work (see the [Ollama lib
 then list it in `models.yml`: omp uses the first model in that list. Ollama is only on `omp-outside`, so the agent can't
 reach it directly.
 
+`qwen2.5:7b` (4.7 GB) also passes the smoke test in the container. In one 7b run in a 10 GiB Podman machine, Ollama's
+runners were killed (`signal: killed`) and the job exited 1. A rerun with `--env OLLAMA_MAX_LOADED_MODELS=1` added to
+the `podman run` command above passed. Running out of memory with the 3b and 7b models loaded together is the likely
+cause, but one run does not prove it.
+
 ### Use a model server on your Mac instead
 
 The Ollama container runs inside the Podman VM, on CPU only. On an Apple Silicon Mac you can run Ollama (or LM Studio)
@@ -113,8 +122,10 @@ bash scripts/setup.sh --host-ollama                              # LM Studio: ad
 Only the model-proxy can reach the Mac, as `host.containers.internal`. The agent still can't: it is on the internal
 network and only talks to the proxy. The flag allows this computer only, never another address, because the proxy
 sends your prompts and project code to its upstream. Running `setup.sh` again without the flag points the proxy back at
-the Ollama container, which must be running, or step 4 stops. The smoke test always uses that container and switches the
-proxy back to it. A model you want to use must be listed in `models.yml`, as before.
+the Ollama container, which must be running, or step 4 stops. The smoke test uses that container unless you set
+`AGENT_AIRLOCK_SMOKE_HOST_PORT`, as
+[Smoke test](../tooling/smoke-test.md#choosing-the-model-server-and-model) explains. A model you want to use must be
+listed in `models.yml`.
 
 ## 2. Start the agent
 

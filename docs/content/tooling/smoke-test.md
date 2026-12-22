@@ -20,6 +20,28 @@ The exit code is `0` only if no check failed, and a summary line at the end coun
 It uses throwaway things named `omp-smoke-*` (containers and a temporary folder) and removes them when it ends.
 Checks that replace a real pod or volume put it back afterward.
 
+## Choosing the model server and model
+
+By default the run uses the Ollama container and `qwen2.5:3b`. Three optional settings change that. Each one is a
+plain environment variable, and none of them changes which checks run or what they assert.
+
+- `AGENT_AIRLOCK_SMOKE_HOST_PORT=1234`: use a model server on this computer (such as LM Studio on port 1234)
+  instead of the Ollama container. The script passes `--host-ollama --host-port` to `setup.sh`.
+- `AGENT_AIRLOCK_SMOKE_MODEL=qwen2.5:7b`: the model the hello-world job asks for. It must be served, and listed in
+  `models.yml`. Only the hello-world job uses it: the other checks still use `qwen2.5:3b`, so serve that model too.
+- `AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT=3000`: seconds the hello-world job may take (default 900). Bigger models on a CPU
+  need much more.
+
+```sh
+AGENT_AIRLOCK_SMOKE_HOST_PORT=1234 bash scripts/smoke-test.sh                      # LM Studio, qwen2.5:3b
+AGENT_AIRLOCK_SMOKE_MODEL=qwen2.5:7b AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT=3000 \
+  bash scripts/smoke-test.sh                                                       # container, qwen2.5:7b
+```
+
+With a different model, the script runs a throwaway copy of `kube/omp-job-hello.yaml` with that model name. It stops
+with a message if the name is not found in all three places it replaces. With LM Studio, the model must already be
+loaded under the same name (for example `lms load <model> --identifier qwen2.5:3b --context-length 16384`).
+
 ## Running it on macOS, Linux and Windows
 
 The script uses only options that both GNU (Linux) and BSD (macOS) tools understand, so it needs no GNU coreutils on
@@ -47,10 +69,14 @@ If Podman can't be reached, the smoke test prints a hint for your system instead
 [Running omp](../guides/running-omp.md#supported-systems)).
 
 !!! note
-    **Verified:** on macOS (Apple Silicon, Podman machine with 4 CPUs and 6 GiB, stock bash 3.2, BSD tools) the full
-    smoke test passes with the platform layer: 42 passed, 0 failed, 0 skipped, out of 42 checks (run on 2026-12-15,
-    before the project was renamed to agent-airlock; not repeated since). The Podman hints were tested with a
-    stand-in `podman`.
+    **Verified:** on macOS (Apple Silicon, Podman machine with 6 CPUs and 10 GiB, stock bash 3.2, BSD tools) the full
+    smoke test passes: 42 passed, 0 failed, 0 skipped, out of 42 checks (run on 2026-12-22 from a clean start: every
+    image rebuilt, the models volume empty and `qwen2.5:3b` pulled again, Ollama started with the command in
+    [Running omp](../guides/running-omp.md#if-step-4-stops), running in a container inside the Podman machine). A
+    model server on the Mac (`--host-ollama`) was not part of that run. Later the same day, four more full runs each
+    passed 42 of 42: LM Studio on the Mac with `qwen2.5:3b` and with `qwen2.5:7b`, and the Ollama container with
+    `qwen2.5:3b` and with `qwen2.5:7b` (the last one only on the rerun with `OLLAMA_MAX_LOADED_MODELS=1`; the first try
+    failed the hello job). The Podman hints were tested with a stand-in `podman`.
 
     **Linux:** on NixOS 26.05 (rootless Podman 5.8.8, bash 5.3.9, `typos` and util-linux `script` installed) every one
     of the 42 checks has passed: 41 in the full run, and the spelling check on its own after a fix. The one failure was

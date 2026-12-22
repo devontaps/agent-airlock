@@ -9,6 +9,15 @@
 #   bash scripts/smoke-test.sh check_name ...       run only the named checks
 #   bash scripts/smoke-test.sh --list               print the check names and stop
 #
+# Optional settings (all off by default, so the run uses the Ollama container and
+# the starter model qwen2.5:3b):
+#   AGENT_AIRLOCK_SMOKE_HOST_PORT=1234   use a model server on this computer (for
+#                                        example LM Studio) at this port, as
+#                                        "setup.sh --host-ollama --host-port" does
+#   AGENT_AIRLOCK_SMOKE_MODEL=qwen2.5:7b the model the hello-world job uses (it
+#                                        must be listed in models.yml and served)
+#   AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT=2400 seconds the hello-world job may take
+#
 # It needs no API key. It uses throwaway things named omp-smoke-* (a state volume,
 # containers and a temporary folder) and removes them when it ends. The exit code
 # is 0 only if no check failed.
@@ -54,6 +63,45 @@ done < "$SCRIPT_DIR/images.txt"
 if [ -z "$AGENT_IMAGE" ]; then
   printf "agent-airlock: scripts/images.txt has no line for the runtime stage (the agent image). Add back the line that ends in the word runtime.\n" >&2
   exit 2
+fi
+
+# Why: the optional settings described at the top. A bad value stops the run now,
+# with a plain message, instead of failing in the middle of a long check.
+SMOKE_HOST_PORT="${AGENT_AIRLOCK_SMOKE_HOST_PORT:-}"
+SMOKE_MODEL="${AGENT_AIRLOCK_SMOKE_MODEL:-qwen2.5:3b}"
+SMOKE_DEFAULT_MODEL="qwen2.5:3b"
+if [ -n "$SMOKE_HOST_PORT" ]; then
+  case "$SMOKE_HOST_PORT" in
+    *[!0-9]*)
+      printf "agent-airlock: AGENT_AIRLOCK_SMOKE_HOST_PORT is \"%s\", which is not a port number. Use digits only, for example 1234.\n" "$SMOKE_HOST_PORT" >&2
+      exit 2
+      ;;
+  esac
+  # Why: the same rule as setup.sh --host-port (1 to 65535), so a bad port stops here
+  # with a plain message and not as a confusing failure inside a later check.
+  if [ "${#SMOKE_HOST_PORT}" -gt 5 ] || [ "$SMOKE_HOST_PORT" -lt 1 ] || [ "$SMOKE_HOST_PORT" -gt 65535 ]; then
+    printf "agent-airlock: AGENT_AIRLOCK_SMOKE_HOST_PORT is \"%s\", which is out of range. Use a port from 1 to 65535, for example 1234.\n" "$SMOKE_HOST_PORT" >&2
+    exit 2
+  fi
+fi
+case "${AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT:-900}" in
+  "" | *[!0-9]* | 0)
+    printf "agent-airlock: AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT is \"%s\", which is not a number of seconds. Use digits only, for example 3000.\n" "${AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT:-}" >&2
+    exit 2
+    ;;
+esac
+if ! [[ "$SMOKE_MODEL" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]*$ ]]; then
+  printf "agent-airlock: AGENT_AIRLOCK_SMOKE_MODEL is \"%s\", which is not a model name. Use the name as models.yml lists it, for example qwen2.5:7b.\n" "$SMOKE_MODEL" >&2
+  exit 2
+fi
+# Why: the model server the model-proxy forwards to, and the extra words
+# setup.sh needs to be pointed at it. With no host port, the Ollama container.
+if [ -n "$SMOKE_HOST_PORT" ]; then
+  REAL_UPSTREAM="http://host.containers.internal:$SMOKE_HOST_PORT"
+  SETUP_ARGS=(--host-ollama --host-port "$SMOKE_HOST_PORT")
+else
+  REAL_UPSTREAM="http://omp-ollama:11434"
+  SETUP_ARGS=()
 fi
 SMOKE_STATE_VOLUME="omp-smoke-state"
 # Why: check #6 needs a state volume that has never had a first run.
@@ -768,6 +816,10 @@ ECHO_PORT=9000
 # Usage: start_model_proxy [upstream address]
 start_model_proxy() {
   local upstream="${1:-}" folder manifest line
+  # Why: with a model server on this computer, "the real upstream" is that one.
+  if [ -z "$upstream" ] && [ -n "$SMOKE_HOST_PORT" ]; then
+    upstream="$REAL_UPSTREAM"
+  fi
   remember_real_pod omp-model-proxy-pod "$MODEL_PROXY_RECORD"
   folder="$(make_throwaway_folder)"
   manifest="$folder/omp-model-proxy.yaml"
@@ -876,7 +928,7 @@ check_mode_is_printed() {
   local first_line
   start_model_proxy
   first_line="$(podman logs omp-model-proxy-pod-omp-model-proxy 2>&1 | head -n 1)"
-  if [[ "$first_line" == *"mode=personal"* && "$first_line" == *"upstream=http://omp-ollama:11434"* ]]; then
+  if [[ "$first_line" == *"mode=personal"* && "$first_line" == *"upstream=$REAL_UPSTREAM"* ]]; then
     pass "The model-proxy's first log line names the mode and the model server: $first_line"
   else
     fail "The model-proxy's first log line is '$first_line', which lacks mode=personal or the upstream address." \
@@ -931,9 +983,9 @@ check_setup_is_safe_to_rerun() {
     podman volume create omp-state >/dev/null
   fi
 
-  bash "$SCRIPT_DIR/setup.sh" >/dev/null 2>&1 || run_status="the first run exited with status $?"
+  bash "$SCRIPT_DIR/setup.sh" "${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}" >/dev/null 2>&1 || run_status="the first run exited with status $?"
   first="$(podman pod ls --format '{{.Name}}' | grep '^omp-' | sort || true)"
-  bash "$SCRIPT_DIR/setup.sh" >/dev/null 2>&1 || run_status="${run_status:+$run_status; }the second run exited with status $?"
+  bash "$SCRIPT_DIR/setup.sh" "${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}" >/dev/null 2>&1 || run_status="${run_status:+$run_status; }the second run exited with status $?"
   second="$(podman pod ls --format '{{.Name}}' | grep '^omp-' | sort || true)"
 
   # Why: a throwaway container writes the marker, using the agent's own user.
@@ -954,7 +1006,7 @@ check_setup_is_safe_to_rerun() {
   if [ "$volume_existed" -eq 0 ]; then
     podman volume rm omp-state >/dev/null 2>&1 || true
   fi
-  bash "$SCRIPT_DIR/setup.sh" >/dev/null 2>&1 || true
+  bash "$SCRIPT_DIR/setup.sh" "${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}" >/dev/null 2>&1 || true
 
   if [ -n "$run_status" ]; then
     fail "setup.sh did not exit 0 on every run ($run_status)." \
@@ -994,7 +1046,7 @@ check_down_all_removes_the_agent_pod() {
   podman volume exists omp-state || state_existed=0
   podman volume exists omp-workspace || workspace_existed=0
 
-  bash "$SCRIPT_DIR/setup.sh" >/dev/null 2>&1 || status=$?
+  bash "$SCRIPT_DIR/setup.sh" "${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}" >/dev/null 2>&1 || status=$?
   podman kube play "$REPO_ROOT/kube/omp-agent.yaml" --network omp-internal >/dev/null 2>&1 || status=$?
 
   bash "$SCRIPT_DIR/setup.sh" --down >/dev/null 2>&1 || true
@@ -1013,7 +1065,7 @@ check_down_all_removes_the_agent_pod() {
   if [ "$workspace_existed" -eq 0 ]; then
     podman volume rm omp-workspace >/dev/null 2>&1 || true
   fi
-  bash "$SCRIPT_DIR/setup.sh" >/dev/null 2>&1 || true
+  bash "$SCRIPT_DIR/setup.sh" "${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}" >/dev/null 2>&1 || true
 
   if [ "$status" -ne 0 ]; then
     fail "The setup or the agent pod could not be started (exit status $status), so nothing was proven." \
@@ -2319,6 +2371,31 @@ check_no_flag_drift() {
 # Why: the names "podman kube play" gives the job: the Job name plus "-pod" for
 # the pod, and the pod name plus "-" plus the container name for the container.
 JOB_MANIFEST="$REPO_ROOT/kube/omp-job-hello.yaml"
+# Why: to try another model, the job runs from a throwaway copy of the manifest
+# with the model named in three places: the main model (--model) and the two
+# helper models (PI_SMOL_MODEL, PI_SLOW_MODEL). The real file is never changed.
+if [ "$SMOKE_MODEL" != "$SMOKE_DEFAULT_MODEL" ]; then
+  if [ ! -f "$REPO_ROOT/kube/omp-job-hello.yaml" ]; then
+    echo "agent-airlock: kube/omp-job-hello.yaml is missing, so the job cannot be copied for the model $SMOKE_MODEL. Restore the kube/ folder." >&2
+    exit 2
+  fi
+  model_manifest="$(make_throwaway_folder)/omp-job-hello.yaml"
+  while IFS= read -r line; do
+    if [ "${line#*value: model-proxy/$SMOKE_DEFAULT_MODEL}" != "$line" ]; then
+      printf '%svalue: model-proxy/%s\n' "${line%%value:*}" "$SMOKE_MODEL"
+    elif [ "${line#*exec agent-airlock-entrypoint --approval-mode yolo}" != "$line" ]; then
+      printf '%s\n' "${line/--approval-mode yolo/--approval-mode yolo --model=model-proxy/$SMOKE_MODEL}"
+    else
+      printf '%s\n' "$line"
+    fi
+  done <"$REPO_ROOT/kube/omp-job-hello.yaml" >"$model_manifest"
+  if [ "$(grep --count --fixed-strings "model-proxy/$SMOKE_MODEL" "$model_manifest")" -ne 3 ] ||
+    ! grep --quiet --fixed-strings -- "--model=model-proxy/$SMOKE_MODEL" "$model_manifest"; then
+    echo "agent-airlock: the job manifest did not get the model $SMOKE_MODEL in all three places. Are the PI_SMOL_MODEL, PI_SLOW_MODEL and 'exec agent-airlock-entrypoint --approval-mode yolo' lines still in kube/omp-job-hello.yaml?" >&2
+    exit 2
+  fi
+  JOB_MANIFEST="$model_manifest"
+fi
 JOB_POD="omp-job-hello-pod"
 JOB_CONTAINER="omp-job-hello-pod-omp-agent"
 JOB_RESULTS_VOLUME="omp-job-results"
@@ -2326,7 +2403,7 @@ JOB_RESULTS_VOLUME="omp-job-results"
 # Why: the longest the job may take, in seconds. The starter model (qwen2.5:3b)
 # on a CPU needs a few minutes for its first answer, because it reads omp's whole
 # first message before it replies; a bigger model on a slow machine needs more.
-JOB_TIMEOUT=900
+JOB_TIMEOUT="${AGENT_AIRLOCK_SMOKE_JOB_TIMEOUT:-900}"
 
 # Why: how many times the hello-world job may be run to see it start a
 # sub-agent. The small test model does not always call the tool, so one miss
@@ -2533,7 +2610,8 @@ run_hostile_job_attempt() {
 
 # Check #15
 # Why: the whole chain must work with no credentials anywhere: the job starts
-# from kube/omp-job-hello.yaml exactly as shipped, omp asks the model-proxy,
+# from kube/omp-job-hello.yaml exactly as shipped (or from its throwaway copy when
+# AGENT_AIRLOCK_SMOKE_MODEL names another model), omp asks the model-proxy,
 # the model-proxy asks the local model server, and the answer is written to the
 # omp-job-results volume. It leaves things as it found them: the job's pod is
 # removed, and omp-job-results is removed at the end if this check created it.
@@ -2550,7 +2628,7 @@ check_hello_job_completes() {
   if [ "$status" -ne 0 ]; then
     remove_job_pod
     fail "The hello-world job did not run to the end (see the message above)." \
-      "podman kube play kube/omp-job-hello.yaml --network omp-internal, then podman logs $JOB_CONTAINER"
+      "podman kube play $JOB_MANIFEST --network omp-internal, then podman logs $JOB_CONTAINER"
     return 0
   fi
   read -r exit_code duration < <(job_exit_code_and_duration)
@@ -2707,7 +2785,7 @@ main() {
     if [ ! -f "$SCRIPT_DIR/setup.sh" ]; then
       die "scripts/setup.sh is missing. Restore it from git, or run 'bash scripts/smoke-test.sh --no-setup' if the services are already running."
     fi
-    if ! bash "$SCRIPT_DIR/setup.sh"; then
+    if ! bash "$SCRIPT_DIR/setup.sh" "${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}"; then
       die "scripts/setup.sh failed, so no checks were run. Read its messages above, fix the problem, then run this script again."
     fi
   fi

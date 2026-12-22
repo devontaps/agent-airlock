@@ -24,6 +24,12 @@ providers:
       - id: qwen2.5:3b
         name: Qwen 2.5 3B
         reasoning: false
+      # A bigger model (4.7 GB in Ollama): better answers, but slower on a CPU
+      # (in one run the hello job took 376 s, against 141 s with 3b). Pull it first
+      # (ollama pull qwen2.5:7b), or load it in LM Studio under the name qwen2.5:7b.
+      - id: qwen2.5:7b
+        name: Qwen 2.5 7B
+        reasoning: false
       # A tiny test model (0.4 GB): fast, but too weak for real work.
       - id: qwen2.5:0.5b
         name: Qwen 2.5 0.5B (tiny test model)
