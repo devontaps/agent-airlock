@@ -7,7 +7,7 @@ image, so nothing has to be installed locally.
 ## The image
 
 ```text
-docker.io/zensical/zensical:0.1.3@sha256:4fbe05e563d739f85cbb07a4f3f4802f0d2636d65dd7322a8d367882315db3a8
+docker.io/zensical/zensical:0.1.3@sha256:aee7a7e5506608ae9b9d7c3377265d6d5265c276ece23c2a5674ac24071e768f
 ```
 
 | Property | Value |
@@ -20,7 +20,7 @@ docker.io/zensical/zensical:0.1.3@sha256:4fbe05e563d739f85cbb07a4f3f4802f0d2636d
 Anything after the image name replaces the default command, so the same image is used for both commands:
 
 - `serve`: the preview server with live reload. See [Live preview](../guides/live-preview.md).
-- `build`: writes the static site to `site/`. Used in the first stage of `docs/Containerfile`.
+- `build`: writes the static site to `site/`. Used in the `build` stage of `docs/Containerfile`.
 
 !!! warning
     Zensical's documentation says the image isn't meant for hosting a site. `serve` is a development server, which is
@@ -52,20 +52,49 @@ keeps the project root in memory.
 ## Building in the Containerfile
 
 ```dockerfile
+FROM docker.io/oven/bun:…-slim@sha256:… AS mermaid
+WORKDIR /mermaid
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --ignore-scripts --production
+
 FROM docker.io/zensical/zensical:0.1.3@sha256:… AS build
 ARG SITE_URL=""
 WORKDIR /docs
 COPY zensical.toml ./
 COPY content ./content
+COPY --from=mermaid /mermaid/node_modules/mermaid/dist/mermaid.min.js ./content/javascripts/mermaid.min.js
+COPY --from=mermaid /mermaid/node_modules/mermaid/LICENSE ./content/javascripts/mermaid.LICENSE.txt
 RUN if [ -n "$SITE_URL" ]; then sed -i "s|^site_url = .*|site_url = \"$SITE_URL\"|" zensical.toml; fi \
  && zensical build --strict
 ```
 
+- The `mermaid` stage is described in [Mermaid](#mermaid) below.
 - `COPY` takes only the inputs; `.containerignore` keeps everything else out of the build.
 - `SITE_URL`, if given, replaces `site_url` in the copy of `zensical.toml` inside the build. Your file isn't touched.
 - `--strict` turns warnings into errors, so a broken link fails the image build.
 
-Only `/docs/site` is copied into the final image; Zensical and Python aren't part of it.
+Only `/docs/site` is copied into the final image. Zensical, Python, bun and `node_modules` stay in the build stages.
+
+## Mermaid
+
+The docs draw diagrams with [Mermaid](https://mermaid.js.org/) (a fenced block that starts with `mermaid`). The
+Zensical page bundle downloads the Mermaid script from `unpkg.com` in the reader's browser, unless a script called
+`mermaid` is already loaded. To keep the site free of that outside request, the script is installed as a normal
+dependency and served from the site itself:
+
+- `docs/package.json` lists `mermaid` at an exact version, and `docs/bun.lock` records the exact packages and their
+  checksums. Tools that scan lockfiles, such as Trivy, Grype and Syft, can read both.
+- The image build has a first stage that runs `bun install --frozen-lockfile --ignore-scripts --production` and copies
+  `mermaid.min.js` and the license into the site. `--frozen-lockfile` installs only what the lockfile says, and
+  `--ignore-scripts` stops any package from running code during the install.
+- `extra_javascript` in `docs/zensical.toml` loads the script on every page.
+- The copy in `docs/content/javascripts/` is generated and ignored by git. The live preview needs it there, see
+  [Live preview](../guides/live-preview.md#before-the-first-start).
+
+Keep the major version at 12: the page bundle sets up Mermaid for that version. To update, change the version in
+`docs/package.json`, recreate the lockfile with the container command in
+[Viewing the docs](../guides/viewing.md#create-or-update-the-lockfile), commit `docs/package.json` and
+`docs/bun.lock`, and run `bash scripts/docs-mermaid.sh` again for the live preview.
 
 ## Configuration
 

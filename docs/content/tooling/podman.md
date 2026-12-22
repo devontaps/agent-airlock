@@ -48,6 +48,10 @@ The last argument, `docs`, is the build context: the folder whose files `COPY` c
 The compose file sets `name: agent-airlock-docs`. Without it, the project would be named after its folder, `docs`,
 and would clash with any other repository that has a `docs/compose.yaml`.
 
+### From VS Code
+
+`.vscode/tasks.json` has tasks for the same commands. See [VS Code tasks](../guides/vscode-tasks.md).
+
 ## Everyday commands
 
 | Command | What it does |
@@ -84,9 +88,9 @@ SELinux, such as Fedora and RHEL. On systems without SELinux it has no effect.
 
 ### `localhost` and IPv6
 
-Ports are published on both `127.0.0.1` and `[::1]`, because `localhost` can resolve to either. Compose uses
-Podman's bridge network, which forwards both. Plain `podman run` defaults to a different network mode that doesn't
-forward `[::1]`, which is why the live preview adds `--network podman`.
+The compose file publishes the port on `127.0.0.1` only. `localhost` can resolve to `[::1]` first, but browsers and
+`curl` then fall back to `127.0.0.1`. Publishing `[::1]:8080` and `127.0.0.1:8080` together failed on Podman 6.2.1 with
+`rootlessport conflict with ID 1`, so the compose file doesn't do it.
 
 ### Docker
 

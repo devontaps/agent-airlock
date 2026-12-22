@@ -34,6 +34,8 @@ extend-exclude = [
     # Why: package names and version numbers, not prose.
     "package.json",
     "node_modules",
+    # Why: a minified third-party script (Mermaid), generated from docs/bun.lock and not in git.
+    "docs/content/javascripts/mermaid.min.js",
 ]
 
 [default.extend-words]

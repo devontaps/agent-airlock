@@ -26,6 +26,7 @@ not say.
 | `egress/`, `otel-collector/` | Egress proxy settings (tinyproxy) and the custom OpenTelemetry collector build. |
 | `kube/` | Kubernetes YAML for every piece. |
 | `scripts/` | `setup.sh`, `omp.sh`, `agent-flags.sh`, `smoke-test.sh`, and `images.txt` (the image list). |
+| `scripts/docs-*.sh` | `docs-open.sh` opens the docs site; `docs-mermaid.sh` installs the docs' Mermaid script. |
 | `docs/` | The Zensical docs site, with its own `Containerfile` and `compose.yaml`. |
 | `scripts/platform/` | `platform.sh` picks `linux.sh` or `macos.sh` by `uname -s`. Linux and WSL2 share `linux.sh`. |
 | `tests/` | `entrypoint-test.sh`, the Python pretend terminal `pty-run.py`, and helper programs for the smoke test. |

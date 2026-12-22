@@ -20,33 +20,28 @@ valuable to steal and no way to carry it out.
 
 ## The big picture
 
-```text
-                  ┌─────────────────────────────────────────────────┐
-                  │            YOUR MACHINE  (rootless Podman)      │
-                  │                                                 │
-  your project ───┼──►  ┌─────────────────────────────────────┐     │
-  folder          │     │  AGENT  (omp)                       │     │
-                  │     │  no keys · no internet · read-only  │     │
-                  │     └───┬───────────────┬───────────┬─────┘     │
-                  │         │ "ask the AI"  │ "a website"│ "report" │
-                  │         ▼               ▼           ▼           │
-                  │    ┌─────────┐    ┌──────────┐  ┌───────────┐   │
-                  │    │  MODEL  │    │  EGRESS  │  │ COLLECTOR │   │
-                  │    │  PROXY  │    │  PROXY   │  │ keeps the │   │
-                  │    └────┬────┘    └────┬─────┘  │ numbers   │   │
-                  │         ▼              │        └───────────┘   │
-                  │    ┌─────────┐         │                        │
-                  │    │ OLLAMA  │         │                        │
-                  │    │ (model) │         │                        │
-                  │    └─────────┘         │                        │
-                  └────────────────────────┼────────────────────────┘
-                                           ▼
-                                     the internet
-                              (only websites on the allowlist)
+```mermaid
+flowchart TB
+    subgraph machine["YOUR MACHINE (rootless Podman)"]
+        project["your project folder"]
+        agent["AGENT (omp)<br/>no keys · no internet · read-only"]
+        modelproxy["MODEL PROXY"]
+        egress["EGRESS PROXY"]
+        collector["COLLECTOR<br/>keeps the numbers"]
+        ollama["OLLAMA<br/>(model)"]
+    end
+    internet(["the internet<br/>(only websites on the allowlist)"])
+
+    project --> agent
+    agent -->|"ask the AI"| modelproxy
+    agent -->|"a website"| egress
+    agent -->|"report"| collector
+    modelproxy --> ollama
+    egress --> internet
 ```
 
-Read it top to bottom: the agent is on top, and everything it does goes down through one of the three clerks. The
-agent is never connected to Ollama or to the internet directly.
+Read it top to bottom: your project folder goes into the agent, and everything the agent does goes down through one
+of the three clerks. The agent is never connected to Ollama or to the internet directly.
 
 ## What each part does
 
@@ -62,24 +57,19 @@ More detail, and how to change each one, is on [The stack](../containers/stack.m
 
 ## What happens when you ask a question
 
-```text
- you        agent            model-proxy          Ollama
-  │           │                   │                  │
-  │ "fix the  │                   │                  │
-  │  bug"     │                   │                  │
-  ├──────────►│                   │                  │
-  │           │ ask the AI        │                  │
-  │           ├──────────────────►│                  │
-  │           │                   │ pass it on       │
-  │           │                   │  (no passwords)  │
-  │           │                   ├─────────────────►│
-  │           │                   │ the answer       │
-  │           │                   │◄─────────────────┤
-  │           │ the answer        │                  │
-  │           │◄──────────────────┤                  │
-  │ omp edits │                   │                  │
-  │ your files│                   │                  │
-  │◄──────────┤                   │                  │
+```mermaid
+sequenceDiagram
+    actor you
+    participant agent as agent (omp)
+    participant proxy as model-proxy
+    participant model as Ollama
+
+    you->>agent: "fix the bug"
+    agent->>proxy: ask the AI
+    proxy->>model: pass it on (no passwords)
+    model-->>proxy: the answer
+    proxy-->>agent: the answer
+    agent-->>you: omp edits your files
 ```
 
 1. You run `scripts/omp.sh` in your project folder. omp starts inside the container, and your folder appears inside

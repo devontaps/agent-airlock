@@ -13,20 +13,30 @@ Picture two streets.
 The agent lives on the private street, so it can never walk out. Two helpers, the **model-proxy** and the **egress
 proxy**, each have one foot on both streets. They are the only way across, and they decide what may pass.
 
-```text
- ┌──────── omp-internal  (no way out) ────────────┐    ┌── omp-outside (normal) ──┐
- │                                                │    │                          │
- │   AGENT ───────► MODEL-PROXY ══════════════════╪════╪═══════► OLLAMA           │
- │     │                                          │    │         (the AI model)   │
- │     ├──────────► EGRESS PROXY ═════════════════╪════╪═══════► the internet     │
- │     │                                          │    │         (allowlist only) │
- │     └──────────► COLLECTOR   (stops here)      │    │                          │
- │                                                │    │                          │
- └────────────────────────────────────────────────┘    └──────────────────────────┘
+```mermaid
+flowchart LR
+    subgraph internal["omp-internal (no way out)"]
+        agent["AGENT"]
+        collector["COLLECTOR<br/>(stops here)"]
+    end
+    subgraph both["on both networks"]
+        modelproxy["MODEL-PROXY"]
+        egress["EGRESS PROXY"]
+    end
+    subgraph outside["omp-outside (normal)"]
+        ollama["OLLAMA<br/>(the AI model)"]
+        internet(["the internet<br/>(allowlist only)"])
+    end
+
+    agent --> modelproxy
+    agent --> egress
+    agent --> collector
+    modelproxy ==> ollama
+    egress ==> internet
 ```
 
-A single line (`───`) is a connection inside one network. A double line (`═══`) crosses to the other network, and only
-the two proxies can do that.
+A thin arrow stays on the private street. A thick arrow leaves through the proxy's second network, and only the two
+proxies can do that.
 
 ## Who is on which network
 
@@ -77,13 +87,11 @@ The agent is given its destinations as settings, in `scripts/agent-flags.sh` and
 
 Here is what happens when the agent asks for a website:
 
-```text
- agent ── "I want example.com" ──► EGRESS PROXY ── is example.com on the list?
-                                                        │
-                                       ┌─ yes ──────────┴────────── no ─┐
-                                       ▼                                ▼
-                            forwards it to the internet        "refused" and the domain
-                                                               is written to its log
+```mermaid
+flowchart TD
+    agent["agent"] -->|"I want example.com"| egress["EGRESS PROXY<br/>is example.com on the list?"]
+    egress -->|yes| allowed["forwards it to the internet"]
+    egress -->|no| refused["refused, and the domain<br/>is written to its log"]
 ```
 
 Nothing is reachable from your machine either: none of the service containers publishes a port to the host, and the

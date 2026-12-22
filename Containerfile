@@ -17,7 +17,7 @@
 # (Docker works the same way; CI builds with Docker, this machine has Podman.)
 
 # Why: the tool versions live in one place. The omp version lives in package.json.
-ARG BUN_VERSION=1.4.4
+ARG BUN_VERSION=1.4.5
 
 # Why: base images are pinned by digest (the fingerprint of the exact image
 # contents), so a rebuild can never pick up a changed image by surprise. The
@@ -31,7 +31,7 @@ ARG BUN_VERSION=1.4.4
 # prints "application/vnd.oci.image.index.v1+json" on its first mediaType line.
 # Do the same for docker.io/oven/bun:<BUN_VERSION>-slim. When BUN_VERSION changes,
 # the bun digest below must be refreshed too, or the build fails on a mismatch.
-ARG BUN_IMAGE=docker.io/oven/bun:${BUN_VERSION}-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
+ARG BUN_IMAGE=docker.io/oven/bun:${BUN_VERSION}-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 ARG DEBIAN_IMAGE=docker.io/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # ---------------------------------------------------------------------------

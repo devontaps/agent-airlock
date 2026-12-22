@@ -1,5 +1,9 @@
-# Only zensical.toml, content/ and the Caddyfile are needed to build the image
+# Only zensical.toml, package.json, bun.lock, content/ and the Caddyfile are needed to build the image
 *
 !zensical.toml
+!package.json
+!bun.lock
 !content/
+# Why: the Mermaid script is installed in the image build; a copy made on your machine stays out.
+content/javascripts/
 !Caddyfile

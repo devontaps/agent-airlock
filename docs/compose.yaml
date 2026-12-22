@@ -22,7 +22,7 @@ services:
       - ALL
     security_opt:
       - no-new-privileges
-    # Loopback only; both families so "localhost" works whether it resolves to 127.0.0.1 or ::1
+    # Loopback only (IPv4). Publishing "[::1]" on the same port as well fails on Podman 6.2.1 with
+    # "rootlessport conflict with ID 1", so there is one mapping; browsers fall back from ::1 to 127.0.0.1.
     ports:
       - "127.0.0.1:${DOCS_PORT:-8080}:8080"
-      - "[::1]:${DOCS_PORT:-8080}:8080"

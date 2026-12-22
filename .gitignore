@@ -84,3 +84,7 @@ $RECYCLE.BIN/
 
 # Zensical build output
 /docs/site/
+
+# Docs: the Mermaid script is installed from docs/bun.lock (docs/Containerfile or scripts/docs-mermaid.sh), not stored in git
+/docs/node_modules/
+/docs/content/javascripts/

@@ -5,6 +5,39 @@ so what you see is what will be published.
 
 All commands run from the repository root and only need [Podman](../tooling/podman.md) with `podman-compose`.
 
+## Create or update the lockfile
+
+The docs draw diagrams with the Mermaid script, which the image build installs from `docs/bun.lock`. That file records
+the exact packages and their checksums, and it is committed to the repository. You only need to create it again when
+it is missing, or after you change the Mermaid version in `docs/package.json`. Run the command below from the
+repository root, then commit `docs/bun.lock`:
+
+```sh
+W="$(mktemp -d)" && cp docs/package.json "$W/" && \
+podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" \
+  --read-only --tmpfs /tmp --cap-drop=ALL --security-opt=no-new-privileges \
+  --pids-limit=128 --memory=1g \
+  -e HOME=/tmp -e BUN_INSTALL_CACHE_DIR=/tmp/bun-cache \
+  -v "$W:/w:Z" -w /w \
+  docker.io/oven/bun:1.4.5-distroless@sha256:3a210956422ad81cf7532e1fc1f2eb9275d6ef4c2337a9d25d530f798e80726a \
+  install --ignore-scripts --lockfile-only \
+&& cp "$W/bun.lock" docs/bun.lock && echo "docs/bun.lock written"
+```
+
+What the command does:
+
+- It copies only `package.json` into a new temporary folder (`$W`) and mounts that folder, so the container sees
+  nothing else from your project.
+- It runs [bun](https://bun.sh/) in a container, so nothing is installed on your computer. `--lockfile-only` makes bun
+  write `bun.lock` without downloading the packages, and `--ignore-scripts` stops any package from running code.
+- The container has a read-only root, no Linux capabilities, a limit on processes and memory, and runs as you. It has
+  no shell: the image's entrypoint is `bun`, so the arguments start at `install`.
+- It needs network access to the npm registry. Then it copies the new `bun.lock` into `docs/`.
+
+!!! note
+    The temporary folder `$W` stays behind after the command. Delete it yourself if you want it gone. The command was
+    run on macOS; on Linux it is not yet verified.
+
 ## Start
 
 ```sh

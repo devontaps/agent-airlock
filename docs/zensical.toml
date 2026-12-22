@@ -22,6 +22,7 @@ nav = [
     { "Running omp" = "guides/running-omp.md" },
     { "Viewing the docs" = "guides/viewing.md" },
     { "Live preview" = "guides/live-preview.md" },
+    { "VS Code tasks" = "guides/vscode-tasks.md" },
   ] },
   { "Containers" = [
     { "The stack" = "containers/stack.md" },
@@ -37,9 +38,15 @@ nav = [
 ]
 
 # extra_css = ["stylesheets/extra.css"]
-# extra_javascript = ["javascripts/extra.js"]
+# Why: the docs bundle draws Mermaid diagrams with a script it would otherwise download from
+# unpkg.com in the reader's browser. A copy installed from docs/bun.lock is used instead (see
+# "Mermaid" in content/containers/zensical.md), so Mermaid is not fetched from outside.
+extra_javascript = ["javascripts/mermaid.min.js"]
 
 [project.theme]
+# Why: by default every page loads its fonts (Inter, JetBrains Mono) from fonts.googleapis.com, which
+# tells Google who reads the docs. false = use the reader's own system fonts and make no font request.
+font = false
 # variant = "classic"
 # custom_dir = "overrides"
 # favicon = "images/favicon.png"

@@ -3,6 +3,19 @@
 While writing, run the [Zensical container](../containers/zensical.md) directly. Its preview server rebuilds the
 site and reloads the browser every time you save a file, with no image to rebuild.
 
+## Before the first start
+
+The diagrams need the Mermaid script, which the image build installs but the preview does not. Run this once, and again
+after `docs/package.json` or `docs/bun.lock` change (it needs [bun](https://bun.sh/)):
+
+```sh
+bash scripts/docs-mermaid.sh
+```
+
+It installs only what `docs/bun.lock` lists, runs no package scripts, and copies the script into
+`docs/content/javascripts/`, a folder git ignores. Without it, the preview still builds, but the page downloads
+Mermaid from `unpkg.com` (offline, diagrams show as plain text).
+
 ## Start
 
 From the repository root:
@@ -16,7 +29,7 @@ podman run --rm -it --name agent-airlock-docs-preview \
   -p 127.0.0.1:8000:8000 -p '[::1]:8000:8000' \
   -v "$PWD/docs/zensical.toml:/docs/zensical.toml:ro,Z" \
   -v "$PWD/docs/content:/docs/content:ro,Z" \
-  docker.io/zensical/zensical:0.1.3@sha256:4fbe05e563d739f85cbb07a4f3f4802f0d2636d65dd7322a8d367882315db3a8 \
+  docker.io/zensical/zensical:0.1.3@sha256:aee7a7e5506608ae9b9d7c3377265d6d5265c276ece23c2a5674ac24071e768f \
   serve --dev-addr=0.0.0.0:8000
 ```
 

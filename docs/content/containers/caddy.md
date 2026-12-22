@@ -7,7 +7,7 @@ single binary and is configured with a short `Caddyfile`. In this image it does 
 ## The image
 
 ```text
-docker.io/library/caddy:2.11.8-alpine@sha256:84202bd39c87ddba4611c3c85e7cb9c96d529bd536acf96a6d66cee4057fe8a3
+docker.io/library/caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
 ```
 
 The official image runs as root and listens on ports 80 and 443. The second stage of `docs/Containerfile` changes

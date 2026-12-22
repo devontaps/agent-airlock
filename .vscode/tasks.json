@@ -1,0 +1,44 @@
+{
+  // In plain words: four tasks for the docs site in docs/.
+  //   "Docs: start and open"  builds and starts the docs container, waits until the site
+  //                           answers, then opens it in your browser.
+  //   "Docs: start"           only builds and starts the container in the background.
+  //   "Docs: open"            only opens the page (the container must already be running).
+  //   "Docs: stop"            stops and removes the container and its network.
+  // Run them from the Command Palette: "Tasks: Run Task". They need podman-compose, see
+  // docs/content/tooling/podman.md. Set DOCS_PORT in the environment VS Code starts in
+  // to use another port. Windows is not supported (use WSL2).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Docs: start",
+      "type": "shell",
+      "command": "podman-compose -f docs/compose.yaml up --build -d",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Docs: open",
+      "type": "shell",
+      // Why: the container needs a few seconds after it starts. The script waits (up to
+      // 60 s) until the site answers, then opens the browser. See scripts/docs-open.sh.
+      "command": "bash scripts/docs-open.sh",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    },
+    {
+      "label": "Docs: start and open",
+      "dependsOn": ["Docs: start", "Docs: open"],
+      "dependsOrder": "sequence",
+      "problemMatcher": [],
+      "group": { "kind": "build", "isDefault": false }
+    },
+    {
+      "label": "Docs: stop",
+      "type": "shell",
+      "command": "podman-compose -f docs/compose.yaml down",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true }
+    }
+  ]
+}
