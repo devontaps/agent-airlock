@@ -1,0 +1,239 @@
+# omp-agent.yaml: the coding agent (omp) itself, as a Kubernetes pod.
+#
+# What it does: runs omp with no credentials, no internet route and a read-only
+# image. Your project is the /workspace volume, omp's settings are the omp-state
+# volume, and every session lives only in memory, so it is gone when the pod
+# stops. omp reaches the model only through the model-proxy, websites only
+# through the egress proxy, and sends telemetry (numbers only) to the collector.
+#
+# On your own machine, use scripts/omp.sh instead: it starts the same container
+# with "podman run" and the same security settings (scripts/agent-flags.sh), and
+# mounts your project folder. The smoke test (check #27) fails if this file and
+# agent-flags.sh ever disagree.
+#
+# In a cluster, from the repository root, start it and then type into omp's
+# screen (apply kube/network-policy.yaml too):
+#   kubectl apply --filename kube/omp-agent.yaml
+#   kubectl attach --stdin --tty omp-agent
+# Careful: "kubectl delete --filename" on this file also deletes the two volume
+# claims below, and the data in them.
+#
+# Podman can start it too, but only to look at: "podman kube play" ignores
+# "stdin: true", so you cannot type into omp (use scripts/omp.sh for that).
+# Its project is then the empty omp-workspace volume. Start and stop it with
+# (the omp-state and omp-workspace volumes, and so your files, are kept):
+#   podman kube play kube/omp-agent.yaml --network omp-internal
+#   podman kube down kube/omp-agent.yaml
+#
+# How to change the session size limit: change the sizeLimit of the "memory"
+# volume below (for example 2Gi). Keep it the same as DEFAULT_SESSION_SIZE in
+# scripts/agent-flags.sh and the sizeLimit in kube/omp-job-hello.yaml (Podman's
+# 1g is Kubernetes' 1Gi). A cluster enforces it; "podman kube play" ignores it,
+# so a pod started with Podman is limited only by your machine's memory.
+---
+# PersistentVolumeClaim: a request for a disk that outlives the pod. This one
+# holds omp's settings (~/.omp), so a change you make is still there next time.
+# With Podman it becomes the volume "omp-state", the same one omp.sh uses.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: omp-state
+  labels:
+    app.kubernetes.io/name: omp-agent
+spec:
+  # Why: one pod at a time writes to it.
+  accessModes:
+    - ReadWriteOnce
+  # Why: settings are small text files; 1Gi leaves plenty of room.
+  resources:
+    requests:
+      storage: 1Gi
+---
+# PersistentVolumeClaim: the project the agent works on. In a cluster there is
+# no folder from your machine to mount, so the project comes on a volume: copy
+# it in (for example with "kubectl cp") before you start work.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: omp-workspace
+  labels:
+    app.kubernetes.io/name: omp-agent
+spec:
+  # Why: one pod at a time writes to it.
+  accessModes:
+    - ReadWriteOnce
+  # Why: room for a typical project with its git history.
+  resources:
+    requests:
+      storage: 10Gi
+---
+# Pod: one running copy of the agent. A plain Pod (not a Deployment), because
+# an interactive session belongs to one person and must not restart by itself.
+apiVersion: v1
+kind: Pod
+metadata:
+  # Why: the name you attach to; Podman names the pod "omp-agent" and its
+  # container "omp-agent-omp-agent".
+  name: omp-agent
+  # Why: the label kube/network-policy.yaml selects on to allow the agent its
+  # three destinations and nothing else.
+  labels:
+    app.kubernetes.io/name: omp-agent
+  annotations:
+    # Why: Podman only (a cluster ignores it). The agent runs as user 10001, and
+    # keep-id maps that user to you on the host, so files it creates belong to you.
+    io.podman.annotations.userns: "keep-id:uid=10001,gid=10001"
+spec:
+  # Why: when omp exits, the session is over; never start it again by itself.
+  restartPolicy: Never
+  # Why: settings for the whole pod. fsGroup makes the volume claims writable
+  # by group 10001 in a cluster, where a new disk is often owned by root.
+  securityContext:
+    fsGroup: 10001
+  # containers: the list of containers in the pod.
+  containers:
+    # Why: exactly one container per pod, so nothing shares the agent's network
+    # or files.
+    - name: omp-agent
+      # Why: the image built with "podman build --target runtime". In a cluster,
+      # replace this with the image's registry address and digest.
+      image: localhost/agent-airlock
+      # Why: "Never" makes Podman use the image already on this machine and
+      # never try to download "localhost/..." from a registry.
+      imagePullPolicy: Never
+      # Why: omp's interactive screen needs a keyboard (stdin) and a terminal
+      # (tty). A cluster honors both; "podman kube play" only the tty.
+      stdin: true
+      tty: true
+      # Why: the folder omp starts in is the project.
+      workingDir: /workspace
+      # Why: the safety settings every pod in this project has.
+      securityContext:
+        # Why: refuse to start as root.
+        runAsNonRoot: true
+        # Why: the user number the image's USER line also uses.
+        runAsUser: 10001
+        # Why: the program files cannot be changed while it runs, so nothing can
+        # plant a program there. Only the volumes below are writable.
+        readOnlyRootFilesystem: true
+        # Why: a program inside can never gain more rights than it started with
+        # (for example through a setuid program).
+        allowPrivilegeEscalation: false
+        # Why: drop every Linux "capability" (special power), such as changing
+        # file owners or opening raw network sockets; omp needs none.
+        capabilities:
+          drop:
+            - ALL
+        # Why: use the container runtime's default filter of dangerous system calls.
+        seccompProfile:
+          type: RuntimeDefault
+      # Why: "requests" is what is reserved, "limits" the most it may use. The
+      # memory limit leaves room for omp itself plus the in-memory volumes
+      # below, which count as the pod's memory (the session folder up to 1Gi).
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: "2"
+          memory: 3Gi
+      # env: the agent's environment, the same values as scripts/agent-flags.sh.
+      env:
+        # Why: all outside web traffic goes through the egress proxy, which has
+        # an allowlist (empty by default).
+        - name: HTTPS_PROXY
+          value: http://omp-egress:8888
+        - name: HTTP_PROXY
+          value: http://omp-egress:8888
+        # Why: except these names, which are reached directly on the internal network.
+        - name: NO_PROXY
+          value: omp-model-proxy,omp-otel-collector,localhost,127.0.0.1
+        # Why: telemetry (numbers only, never content) goes to our own collector,
+        # over OTLP (the OpenTelemetry protocol) on HTTP.
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: http://omp-otel-collector:4318
+        - name: OTEL_EXPORTER_OTLP_PROTOCOL
+          value: http/protobuf
+        - name: OTEL_SERVICE_NAME
+          value: omp-agent
+        - name: OTEL_LOGS_EXPORTER
+          value: none
+        # Why: never put prompts, replies or file contents into telemetry.
+        - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+          value: none
+        # Why: omp's data, state and cache (sessions included) go into the
+        # memory folder, never onto a disk.
+        - name: XDG_DATA_HOME
+          value: /home/omp/memory/data
+        - name: XDG_STATE_HOME
+          value: /home/omp/memory/state
+        - name: XDG_CACHE_HOME
+          value: /home/omp/memory/cache
+        # Why: pin omp's profile and folders, so a project .env cannot move them.
+        - name: OMP_PROFILE
+          value: default
+        - name: PI_PROFILE
+          value: default
+        - name: PI_CONFIG_DIR
+          value: .omp
+        - name: PI_CODING_AGENT_DIR
+          value: /home/omp/.omp/agent
+        # Why: switch off omp's Python tool (the image has no Python).
+        - name: PI_PY
+          value: "0"
+        # Why: omp's sub-agents (such as "scout") and reviewers use the "smol" and
+        # "slow" models. By default both are hosted models the agent has no key
+        # for and no route to, so a sub-agent would fail. Point both at a model
+        # listed in models.yml.
+        - name: PI_SMOL_MODEL
+          value: model-proxy/qwen2.5:3b
+        - name: PI_SLOW_MODEL
+          value: model-proxy/qwen2.5:3b
+      # Why: where each volume below appears inside the container.
+      volumeMounts:
+        - name: state
+          mountPath: /home/omp/.omp
+        - name: memory
+          mountPath: /home/omp/memory
+        - name: profiles
+          mountPath: /home/omp/.omp/profiles
+        - name: tmp
+          mountPath: /tmp
+        - name: home
+          mountPath: /home/omp
+        - name: workspace
+          mountPath: /workspace
+  # volumes: the storage the container can mount. "emptyDir" is a folder that
+  # starts empty and is deleted with the pod; "medium: Memory" keeps it in
+  # memory (a tmpfs), so nothing in it ever reaches a disk.
+  volumes:
+    # Why: omp's settings, kept between runs (the claim at the top of this file).
+    - name: state
+      persistentVolumeClaim:
+        claimName: omp-state
+    # Why: the session folder. omp's data, state and cache live here, in memory
+    # only. The entrypoint refuses to start omp if this is not memory.
+    - name: memory
+      emptyDir:
+        medium: Memory
+        # The session size limit. To change it, see the top of this file.
+        sizeLimit: 1Gi
+    # Why: a project .env can make omp file things under another profile; this
+    # small memory folder over profiles/ means they are gone on exit.
+    - name: profiles
+      emptyDir:
+        medium: Memory
+        sizeLimit: 16Mi
+    # Why: temporary files live in memory and vanish on exit.
+    - name: tmp
+      emptyDir:
+        medium: Memory
+    # Why: the home folder lives in memory, so stray files (caches, history)
+    # never reach a disk.
+    - name: home
+      emptyDir:
+        medium: Memory
+    # Why: the project (the claim at the top of this file).
+    - name: workspace
+      persistentVolumeClaim:
+        claimName: omp-workspace

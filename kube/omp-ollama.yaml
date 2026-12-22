@@ -1,0 +1,156 @@
+# omp-ollama.yaml: the local model server (Ollama), for a Kubernetes cluster.
+#
+# What it does: runs Ollama, which holds the model files and answers the
+# model-proxy. Only the model-proxy may talk to it (see kube/network-policy.yaml),
+# and it has no route to the internet, so it cannot download models by itself.
+#
+# With Podman you do not need this file: scripts/setup.sh expects an Ollama
+# container named omp-ollama on the omp-outside network (see its messages).
+#
+# Start it in a cluster, from the repository root:
+#   kubectl apply --filename kube/omp-ollama.yaml
+# Then copy the models in from your Podman Ollama (the cluster cannot download
+# them). The first command packs them up, the second unpacks them in the pod:
+#   podman exec omp-ollama tar -C /root/.ollama -cf - models \
+#     | kubectl exec -i deploy/omp-ollama -- tar -C /home/ollama-data -xf -
+# Check that the model is there:
+#   kubectl exec deploy/omp-ollama -- ollama list
+# Careful: "kubectl delete --filename" on this file also deletes the volume claim
+# below, and the models in it.
+#
+# This file was written for the local k3s test (product/k3s-local-handover.md)
+# and has not been run yet. Fix this comment when it has.
+---
+# PersistentVolumeClaim: a request for a disk that outlives the pod. The models
+# are big, so they live here and are not downloaded again on every restart.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: omp-ollama-models
+  labels:
+    app.kubernetes.io/name: omp-ollama
+spec:
+  # Why: one pod at a time writes to it.
+  accessModes:
+    - ReadWriteOnce
+  # Why: room for a few small and medium models. Make it bigger for a large one.
+  resources:
+    requests:
+      storage: 20Gi
+---
+# Deployment: tells Kubernetes to keep one copy of Ollama running.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  # Why: the name other pods use to find it; "omp-ollama" is also the Service
+  # name, and the model-proxy's upstream is http://omp-ollama:11434.
+  name: omp-ollama
+  labels:
+    app.kubernetes.io/name: omp-ollama
+spec:
+  # Why: one server is enough for one person.
+  replicas: 1
+  # Why: the models claim can only be written by one pod at a time, so the old
+  # pod stops before the new one starts.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omp-ollama
+  template:
+    metadata:
+      # Why: the label the Service and the NetworkPolicy select on.
+      labels:
+        app.kubernetes.io/name: omp-ollama
+    spec:
+      securityContext:
+        # Why: let the user below write to the models volume.
+        fsGroup: 10001
+      containers:
+        - name: omp-ollama
+          # Why: the same Ollama version the Podman setup uses. It is copied into
+          # the cluster with "podman save" (see product/k3s-local-handover.md).
+          image: docker.io/ollama/ollama:0.40.19
+          # Why: use the copy already on this machine, never download it.
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 11434
+          env:
+            # Why: listen on every address inside the pod, so the Service can
+            # reach it. The NetworkPolicy decides who may connect.
+            - name: OLLAMA_HOST
+              value: 0.0.0.0:11434
+            # Why: where the model files are kept (the claim above).
+            - name: OLLAMA_MODELS
+              value: /home/ollama-data/models
+            # Why: Ollama writes a small key file into the home folder, and the
+            # root filesystem is read-only, so home is a scratch folder.
+            - name: HOME
+              value: /home/ollama
+            # Why: how much text the model can read at once. Ollama's default is
+            # 4096 tokens, but omp's first message (its instructions plus its
+            # tools) is about 7000, so Ollama cut most of it off and then failed.
+            # 16384 fits it with room to spare. A bigger number uses more memory.
+            - name: OLLAMA_CONTEXT_LENGTH
+              value: "16384"
+            # Why: how long a model stays in memory after its last request.
+            # Ollama's default is 5 minutes, and loading a model again on a CPU
+            # takes several minutes, so a short pause made the next answer very
+            # slow. 30m keeps it loaded; the memory is freed after that.
+            - name: OLLAMA_KEEP_ALIVE
+              value: 30m
+          # Why: the safety settings every pod in this project has, except that
+          # the image's own folders are used as they are.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          # Why: a model is loaded into memory, so this needs more than the
+          # proxies. Measured here: qwen2.5:7b (a 4.7 GB file) used about 5.8Gi
+          # with the 16384 context above, so it needs more than the old 4Gi
+          # limit. 8Gi fits it; a bigger model needs a bigger number. The CPU
+          # limit is higher too, because a model on a CPU reads its prompt much
+          # faster with more cores.
+          resources:
+            requests:
+              cpu: 500m
+              memory: 6Gi
+            limits:
+              cpu: "8"
+              memory: 8Gi
+          volumeMounts:
+            - name: models
+              mountPath: /home/ollama-data
+            - name: home
+              mountPath: /home/ollama
+      volumes:
+        # Why: the models (the claim at the top of this file).
+        - name: models
+          persistentVolumeClaim:
+            claimName: omp-ollama-models
+        # Why: scratch space for Ollama's key file; gone when the pod stops.
+        - name: home
+          emptyDir: {}
+---
+# Service: a stable name and address for Ollama. "ClusterIP" means reachable only
+# from inside the cluster, never from outside.
+apiVersion: v1
+kind: Service
+metadata:
+  name: omp-ollama
+  labels:
+    app.kubernetes.io/name: omp-ollama
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: omp-ollama
+  ports:
+    - name: ollama
+      port: 11434
+      targetPort: 11434

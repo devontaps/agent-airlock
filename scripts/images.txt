@@ -1,0 +1,16 @@
+# images.txt: the five images this project builds, one per line.
+#
+# Why it is a plain list: setup.sh and the smoke test both build from it, so the
+# two can never drift apart. A text file needs no shell knowledge to edit.
+#
+# Columns, separated by spaces:
+#   1. image name (what "podman build --tag" gives it)
+#   2. build folder, relative to the repository root
+#   3. Containerfile stage to build ("--target"), or "-" if the folder's
+#      Containerfile has just one result
+# Blank lines and lines starting with # are ignored.
+localhost/agent-airlock . runtime
+localhost/agent-airlock-browser . with-browser
+localhost/agent-airlock-egress . egress
+localhost/omp-model-proxy model-proxy -
+localhost/omp-otel-collector otel-collector -

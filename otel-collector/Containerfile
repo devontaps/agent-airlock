@@ -1,0 +1,60 @@
+# Containerfile for the telemetry collector: our own small OpenTelemetry Collector.
+#
+# Build (the build context is this folder):
+#   podman build --tag localhost/omp-otel-collector otel-collector
+# The OpenTelemetry Collector Builder compiles a collector with only the parts
+# listed in builder-config.yaml. The final image holds that one static program,
+# nothing else: no shell, no package manager.
+
+# Why: the Go version is pinned by digest (the fingerprint of the exact image
+# contents), so a rebuild can never pick up a changed image by surprise. It is
+# the same image the model-proxy uses. The digest is the multi-architecture
+# "index" digest, so the same line works on x86-64 and ARM machines. Checked on
+# 2026-11-28.
+# To refresh it, from a machine with Podman:
+#   podman pull docker.io/library/golang:1.26
+#   podman image inspect --format '{{.RepoDigests}}' docker.io/library/golang:1.26
+# Two digests are printed; the right one is the one for which
+#   podman manifest inspect docker.io/library/golang@sha256:<digest>
+# prints "application/vnd.oci.image.index.v1+json" on its first mediaType line.
+ARG GO_IMAGE=docker.io/library/golang:1.26@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5
+
+# Why: the builder's version must match the versions in builder-config.yaml.
+ARG OCB_VERSION=v0.166.0
+
+# ---------------------------------------------------------------------------
+# Stage build: compile the collector into one static program
+# ---------------------------------------------------------------------------
+# Why: the Go toolchain and the downloaded sources are large and must not end
+# up in the final image.
+FROM ${GO_IMAGE} AS build
+ARG OCB_VERSION
+WORKDIR /build
+
+# Why: install the official OpenTelemetry Collector Builder ("ocb"), at the
+# pinned version, into the build stage only.
+RUN go install "go.opentelemetry.io/collector/cmd/builder@${OCB_VERSION}"
+
+# Why: the recipe that says which parts go into the collector.
+COPY builder-config.yaml ./
+
+# Why: the builder writes Go sources for the parts in the recipe and compiles
+# them. CGO_ENABLED=0 gives a fully static program that runs on "scratch".
+RUN CGO_ENABLED=0 builder --config builder-config.yaml
+
+# ---------------------------------------------------------------------------
+# Stage final: the program on an empty image
+# ---------------------------------------------------------------------------
+# Why: "scratch" is an empty image, so there is nothing to attack but the
+# collector. It needs no CA certificates: in Phase 1 it sends nothing out.
+FROM scratch
+
+# Why: the program itself.
+COPY --from=build /build/out/omp-otel-collector /omp-otel-collector
+
+# Why: never run as root (a number, because "scratch" has no user names).
+USER 10001:10001
+
+# Why: the collector's settings come from the ConfigMap in
+# kube/omp-otel-collector.yaml, mounted at this path.
+ENTRYPOINT ["/omp-otel-collector", "--config", "/etc/omp-otel-collector/config.yaml"]

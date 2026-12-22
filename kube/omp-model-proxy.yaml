@@ -1,0 +1,135 @@
+# omp-model-proxy.yaml: the model-proxy, the agent's only door to a model server.
+#
+# What it does: the agent never talks to a model server directly. It calls this
+# proxy, and the proxy forwards the request to ONE fixed upstream (the "upstream"
+# below), after removing any credential the agent sent. It refuses to be used as
+# a general proxy: CONNECT gets 405, and a request for any other host gets 403.
+#
+# Start it (or reload it after a config change), from the repository root:
+#   podman kube play --replace kube/omp-model-proxy.yaml --network omp-internal --network omp-outside
+# Stop it:
+#   podman kube down kube/omp-model-proxy.yaml
+# In a cluster, use "kubectl apply --filename kube/omp-model-proxy.yaml" instead.
+#
+# How to use another local model server: change "upstream" in the ConfigMap
+# below to its address (for example "http://my-server:8000"; the server must be on the
+# omp-outside network, so the proxy can reach it by name), then
+# run the "podman kube play --replace" command above. Phase 1 has exactly one
+# upstream; the agent's models.yml always points at this proxy, not at the server.
+---
+# ConfigMap: a named bundle of settings kept outside the image. Here it holds the
+# proxy's config file, which is mounted into the proxy's container as
+# /etc/omp-model-proxy/config.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Why: the Deployment below refers to the ConfigMap by this name.
+  name: omp-model-proxy-config
+data:
+  # Why: the key becomes the file name. The four settings are:
+  #   mode: "personal" is right for Phase 1 on your own machine. A deployment in
+  #     a cluster must use "team" (Phase 4); team mode is the default for
+  #     anything meant for a cluster or a shared host.
+  #   listen: the address the proxy listens on inside its container.
+  #   upstream: the one model server requests are forwarded to. The name
+  #     omp-ollama is the name of the Ollama container, which runs on the
+  #     omp-outside network only; 11434 is Ollama's port.
+  #   credentialSource: "none" because a local model needs no key.
+  config.json: |
+    {
+      "mode": "personal",
+      "listen": ":8080",
+      "upstream": "http://omp-ollama:11434",
+      "credentialSource": "none"
+    }
+---
+# Deployment: tells Kubernetes (or Podman) to keep one copy of the proxy running.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  # Why: the name other pods use to find it; "omp-model-proxy" is also the Service name.
+  name: omp-model-proxy
+  labels:
+    app.kubernetes.io/name: omp-model-proxy
+spec:
+  # Why: one proxy is enough; two would only be needed for high availability.
+  replicas: 1
+  # Why: the Deployment manages the pods that carry this label.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omp-model-proxy
+  # template: the blueprint of the pod the Deployment creates.
+  template:
+    metadata:
+      # Why: the label the Service and the cluster's NetworkPolicy select on.
+      labels:
+        app.kubernetes.io/name: omp-model-proxy
+    spec:
+      # containers: the list of containers in the pod.
+      containers:
+        # Why: exactly one container per pod, so nothing shares the proxy's network.
+        - name: omp-model-proxy
+          # Why: the image built from model-proxy/Containerfile. In a cluster,
+          # replace this with the image's registry address and digest.
+          image: localhost/omp-model-proxy
+          # Why: "Never" makes Podman use the image already on this machine and
+          # never try to download "localhost/..." from a registry.
+          imagePullPolicy: Never
+          # Why: the port the proxy listens on (the "listen" setting above).
+          ports:
+            - containerPort: 8080
+          # Why: the safety settings every pod in this project has.
+          securityContext:
+            # Why: refuse to start as root.
+            runAsNonRoot: true
+            # Why: the user number the image's USER line also uses.
+            runAsUser: 10001
+            # Why: the proxy writes no files, so the root filesystem is read-only.
+            readOnlyRootFilesystem: true
+            # Why: a program inside can never gain more rights than it started with.
+            allowPrivilegeEscalation: false
+            # Why: drop every Linux "capability" (special power); the proxy needs none.
+            capabilities:
+              drop:
+                - ALL
+            # Why: use the container runtime's default filter of dangerous system calls.
+            seccompProfile:
+              type: RuntimeDefault
+          # Why: a small, fixed amount of CPU and memory. "requests" is what is
+          # reserved; "limits" is the most it may use.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          # Why: show the config ConfigMap to the proxy, read-only.
+          volumeMounts:
+            - name: config
+              mountPath: /etc/omp-model-proxy
+              readOnly: true
+      # Why: the volumes the container can mount. This one is the ConfigMap above.
+      volumes:
+        - name: config
+          configMap:
+            name: omp-model-proxy-config
+---
+# Service: a stable name and address for the proxy. The agent uses it as
+# http://omp-model-proxy:8080. "ClusterIP" means reachable only from inside the
+# cluster (or the internal Podman network), never from outside.
+apiVersion: v1
+kind: Service
+metadata:
+  name: omp-model-proxy
+  labels:
+    app.kubernetes.io/name: omp-model-proxy
+spec:
+  type: ClusterIP
+  # Why: send traffic to the pod that has this label.
+  selector:
+    app.kubernetes.io/name: omp-model-proxy
+  ports:
+    - name: proxy
+      port: 8080
+      targetPort: 8080

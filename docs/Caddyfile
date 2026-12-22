@@ -1,0 +1,45 @@
+# Serves the built docs. See docs/content/containers/caddy.md for a walkthrough.
+{
+	# No admin API and no saved config: the config only comes from this file
+	admin off
+	persist_config off
+	# TLS ends at the ingress or load balancer in front of the container
+	auto_https off
+}
+
+:8080 {
+	root * /srv
+	encode zstd gzip
+
+	# Access logs as JSON on stdout, which is what container platforms collect
+	log {
+		output stdout
+		format json
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+	}
+
+	# Bundles with a content hash in their name (bundle.9e76c64c.min.js) change name when their
+	# content does, so they can be cached for a long time. Everything else must be revalidated so a
+	# new deployment shows up straight away.
+	@hashed path_regexp \.[0-9a-f]{8}\.min\.(js|css)$
+	@unhashed not path_regexp \.[0-9a-f]{8}\.min\.(js|css)$
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	header @unhashed Cache-Control "no-cache"
+
+	# Liveness/readiness probe target, kept out of the access logs
+	log_skip /healthz
+	respond /healthz "ok" 200
+
+	file_server
+
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
+}

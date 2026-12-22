@@ -1,0 +1,44 @@
+#:schema https://raw.githubusercontent.com/git-town/git-town/refs/heads/main/docs/git-town.schema.json
+
+# Git Town configuration, see https://www.git-town.com/configuration-file
+
+interactive = true
+
+[branches]
+feature-regex = "^(feature|fix|ci|test|docs|refactor)\\/.+"
+main = "master"
+order = "asc"
+perennial-regex = "^release\\/.*"
+
+[create]
+new-branch-type = "feature"
+share-new-branches = "no"
+stash = true
+
+[hosting]
+# origin uses an SSH host alias, so the forge can't be auto-detected
+dev-remote = "origin"
+forge-type = "github"
+github-connector = "gh"
+origin-hostname = "github.com"
+
+[propose]
+breadcrumb = "none"
+breadcrumb-direction = "down"
+
+[ship]
+delete-tracking-branch = false
+ignore-uncommitted = false
+strategy = "api"
+
+[sync]
+auto-resolve = true
+auto-sync = true
+detached = false
+feature-strategy = "rebase"
+perennial-strategy = "rebase"
+prototype-strategy = "rebase"
+push-branches = true
+push-hook = false
+tags = true
+upstream = false

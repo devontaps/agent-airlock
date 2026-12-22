@@ -1,0 +1,30 @@
+# Tells omp where its models come from: the model-proxy, which forwards to your
+# local model server. The agent never holds a key, so there is no key here.
+#
+# Why the models are listed by hand: omp only finds models by asking the server
+# ("discovery") in the background, after it has already tried to pick the model
+# for a one-shot "-p" run, so a discovered model is "not found" there. A listed
+# model is known at once. To use another model, add another "- id:" line with
+# its exact name (see "podman exec omp-ollama ollama list").
+#
+# omp uses the FIRST model in the list. Put the one you want on top.
+#
+# Why "reasoning: false" on each model: these models cannot "think" out loud.
+# Without that line omp tries six ways of asking for it, the server refuses each
+# (an error 400), and only then does omp ask normally. Set it to true for a model
+# that thinks.
+providers:
+  model-proxy:
+    baseUrl: http://omp-model-proxy:8080/v1
+    api: openai-completions
+    auth: none
+    models:
+      # Why first: the smallest model tested that uses omp's tools and starts
+      # sub-agents (1.9 GB). The tiny one below only prints a tool call as text.
+      - id: qwen2.5:3b
+        name: Qwen 2.5 3B
+        reasoning: false
+      # A tiny test model (0.4 GB): fast, but too weak for real work.
+      - id: qwen2.5:0.5b
+        name: Qwen 2.5 0.5B (tiny test model)
+        reasoning: false

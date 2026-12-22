@@ -1,0 +1,5 @@
+# agent-airlock: always check files out with Unix (LF) line endings, on every system.
+# On Windows, Git may otherwise turn them into CRLF, and a bash script, a list read
+# line by line (scripts/images.txt) or a file copied into an image then breaks.
+# This line comes first: for the same file, a later line wins over an earlier one.
+* text=auto eol=lf

@@ -1,0 +1,103 @@
+# agent-airlock
+
+omp (the `@oh-my-pi/pi-coding-agent` coding agent, version pinned in `package.json`) runs inside a locked-down Podman
+container. It sees only your project folder, holds no credentials, has no route to the internet, and keeps sessions in
+memory. It reaches a model, websites and telemetry only through three small proxies. Today the model is a local Ollama
+`qwen2.5:3b`, so no API key is needed.
+
+## Read these first, in order
+
+1. `docs/content/overview/architecture.md`: the parts, the locks, how a question flows, what is in the repo.
+2. `docs/content/overview/networking.md`: the two networks and who can reach what.
+3. `docs/content/containers/stack.md`: the five pieces, their YAML, pod and container names.
+4. `docs/content/guides/running-omp.md`: set up, start, stop, supported systems and what was verified where.
+5. `docs/content/tooling/smoke-test.md`: the 42 acceptance checks, skips, how to add a check.
+6. `docs/content/tooling/kubernetes.md`: the same manifests in `kube/` used in a cluster.
+
+The docs are written in plain words and are the source of truth for how it works. This file only adds what they do
+not say.
+
+## Where the code is
+
+| Path | What |
+|---|---|
+| `Containerfile`, `entrypoint.sh` | The agent image and its safe start-up. |
+| `model-proxy/` | The model-proxy (Go, with tests). |
+| `egress/`, `otel-collector/` | Egress proxy settings (tinyproxy) and the custom OpenTelemetry collector build. |
+| `kube/` | Kubernetes YAML for every piece. |
+| `scripts/` | `setup.sh`, `omp.sh`, `agent-flags.sh`, `smoke-test.sh`, and `images.txt` (the image list). |
+| `docs/` | The Zensical docs site, with its own `Containerfile` and `compose.yaml`. |
+| `scripts/platform/` | `platform.sh` picks `linux.sh` or `macos.sh` by `uname -s`. Linux and WSL2 share `linux.sh`. |
+| `tests/` | `entrypoint-test.sh`, the Python pretend terminal `pty-run.py`, and helper programs for the smoke test. |
+
+## Decisions and why
+
+- **Linux, macOS and Windows through WSL2 only.** Native Windows (PowerShell, Git Bash) is not supported. Where bash
+  runs, such as Git Bash, the scripts stop with a "use WSL2" message.
+- **The agent's security flags are written once**, in `scripts/agent-flags.sh`, and used by `scripts/omp.sh` and the
+  smoke test. `check_no_flag_drift` fails if they stop matching `kube/omp-agent.yaml`. Edit them there.
+- **One shared core and a thin per-OS platform layer**, not duplicated script sets. Only things that truly differ
+  (clock, pretend terminal, Podman hints) go in `scripts/platform/`.
+- **bash 3.2 safe and POSIX flags**, so stock macOS works with no GNU tools. `.gitattributes` forces LF line endings.
+- **Local model only for now.** The model-proxy always sends to one fixed upstream, so another model service can be
+  added later without touching the agent.
+- **`OLLAMA_CONTEXT_LENGTH=16384` is required.** With the default (4096) omp's first message is cut off and the job
+  fails. `OLLAMA_KEEP_ALIVE=30m` avoids slow reloads on a CPU.
+
+## Status (2026-12-22)
+
+<IMPORTANT>
+This is a snapshot. Check it against `git log`, the docs and a fresh smoke-test run before you rely on it, and update
+it when you change something it states.
+</IMPORTANT>
+
+- The project was renamed from its old working name to `agent-airlock`. Image names, environment variables
+  (`AGENT_AIRLOCK_*`), error prefixes and docs URLs all use the new name. Pods, networks and volumes keep their `omp-*`
+  names.
+- `scripts/setup.sh --host-ollama` (and `--host-port`) points the model-proxy at a model server running on the host
+  computer instead of the `omp-ollama` container. See `docs/content/guides/running-omp.md`.
+- **macOS** (Apple Silicon, Podman machine 4 CPUs and 6 GiB, bash 3.2): the last full smoke-test run passed 42 checks
+  with 0 failed and 0 skipped. It ran before the rename, so run it again before you quote it.
+- **Linux** (NixOS 26.05, rootless Podman 5.8.8): all 42 checks passed, but over two runs (41 passed and 1 failed on a
+  typo in a scratch file, then the spelling check on its own). Hello job 147 to 188 s.
+- **WSL2: never run.** It will be tested at the first install on a Windows machine. Keep the docs saying "not run"
+  until then.
+- Still open: check what the Linux run left behind (`omp-*` pods and volumes it disturbed, an odd "Exited 292 years
+  ago" proxy container); optionally do one clean full run for a literal 42/42, and one that starts `omp-ollama` with
+  the documented command including `OLLAMA_KEEP_ALIVE=30m`.
+
+## Model performance (`qwen2.5:3b`, CPU only, single runs on a 4-CPU Mac VM)
+
+- Cold start about 21 s (loading). Warm answers: 25 to 56 tokens per second. Reading the prompt (110 to 130 tokens per
+  second) is the slow part for an agent; the hello job sent about 7,200 input tokens.
+- Quality was not measured. A 3B model is fine for smoke tests, not for real coding.
+- Ideas, none started: more CPUs for the Podman VM; GPU through `libkrun` (experimental, would lose the models volume);
+  native Ollama on the Mac (faster, but weaker isolation, so not recommended).
+
+## Resume and clean up
+
+```sh
+bash scripts/setup.sh                 # build, create networks, start the three service pods
+bash scripts/smoke-test.sh --list     # should list 42 checks
+bash scripts/smoke-test.sh            # runs setup.sh first, then every check
+bash scripts/setup.sh --down          # remove the service pods, keep volumes
+```
+
+`setup.sh` does not start Ollama. Use the command in `docs/content/guides/running-omp.md`. Never delete the
+`omp-ollama-models` volume unless the user says so: it holds the 1.9 GB model. The smoke test creates `omp-smoke-*`
+things and some checks replace and restore a real pod or volume, so do not run it on a machine whose `omp-*` pods or
+volumes you cannot afford to disturb. Read the exit code from the `exit=` line you write to your log, not from a
+background task's own "completed" message.
+
+## Working rules
+
+<IMPORTANT>
+- Verification jobs do not edit code, checks or docs to make a failure go away. Report it with evidence.
+- Report plainly, including what you did not run. Never write "should pass".
+- Run the code-review skill after every code or docs change and report its findings.
+- Commits use Conventional Commits with a body (`{type}[(scope)]: {description}`). Do not push; the user pushes.
+- Code is written "for dummies": plain words, small named steps, a short "in plain words" header on scripts, and
+  `# Why:` comments on smoke-test checks.
+- Docs lines stay under 120 characters and `typos` must pass (the smoke test checks it). Callouts in `docs/` use
+  `!!! note` (Zensical shows GitHub-style `> [!NOTE]` as a plain quote); `README.md` uses `> [!NOTE]`, which GitHub renders.
+</IMPORTANT>

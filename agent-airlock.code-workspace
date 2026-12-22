@@ -1,0 +1,48 @@
+{
+  "folders": [
+    {
+      "name": "root",
+      "path": "."
+    },
+    {
+      "path": ".vscode"
+    },
+    {
+      "path": "docs"
+    },
+    {
+      "path": "egress"
+    },
+    {
+      "path": "examples"
+    },
+    {
+      "path": "kube"
+    },
+    {
+      "path": "model-proxy"
+    },
+    {
+      "path": "otel-collector"
+    },
+    {
+      "path": "scripts"
+    },
+    {
+      "path": "tests"
+    }
+  ],
+  "settings": {
+    "window.title": "${rootName}${separator}${activeEditorShort}${separator}${dirty}",
+    "git.autofetch": true,
+    "git.pruneOnFetch": true
+  },
+  "extensions": {
+    "recommendations": [
+      "golang.go",
+      "ms-azuretools.vscode-containers",
+      "tamasfe.even-better-toml",
+      "editorconfig.editorconfig"
+    ]
+  }
+}

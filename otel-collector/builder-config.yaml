@@ -1,0 +1,42 @@
+# builder-config.yaml: the recipe for our own OpenTelemetry Collector.
+#
+# What it is for: the OpenTelemetry Collector Builder ("ocb") reads this file
+# and compiles a collector that contains ONLY the parts listed here, nothing
+# else. Fewer parts means less code that could be attacked or misconfigured.
+# otel-collector/Containerfile runs the builder with this file; you never run
+# it by hand.
+#
+# Versions: the builder, the collector release and every part below are pinned
+# to one version, v0.166.0, so they are known to work together. To upgrade,
+# change every "v0.166.0" in this file AND the builder version in
+# otel-collector/Containerfile, in the same change.
+
+# Why: names the program the builder makes. "name" is the file name of the
+# program inside the image; "output_path" is where the builder writes it
+# (inside the build container only).
+dist:
+  name: omp-otel-collector
+  description: agent-airlock telemetry collector (keeps only allowlisted fields)
+  version: 0.166.0
+  output_path: /build/out
+
+# Why: receivers are how data comes in. "otlp" accepts OpenTelemetry's own
+# protocol (OTLP), which is what omp sends.
+receivers:
+  - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v0.166.0
+
+# Why: processors change data on its way through. memorylimiter stops the
+# collector using too much memory; batch groups data before it is written;
+# redaction, filter and transform remove every field that is not on our
+# allowlist (see the ConfigMap in kube/omp-otel-collector.yaml for how).
+processors:
+  - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.166.0
+  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.166.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/redactionprocessor v0.166.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.166.0
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.166.0
+
+# Why: exporters are where data goes out. "debug" only writes what is left to
+# the collector's own log (read it with "podman logs"); nothing leaves the machine.
+exporters:
+  - gomod: go.opentelemetry.io/collector/exporter/debugexporter v0.166.0

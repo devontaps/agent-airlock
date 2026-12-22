@@ -1,0 +1,8 @@
+agent-airlock
+Copyright 2026 devontaps
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It installs and runs omp (@oh-my-pi/pi-coding-agent), which is licensed under
+the MIT License. omp is downloaded when you build the images and is not
+included in this repository. See THIRD-PARTY.md for the full list.

@@ -1,0 +1,41 @@
+# Config for `typos`, the spell checker. Run it from the repo root:
+#
+#   typos                   list every finding
+#   typos --write-changes   fix the unambiguous ones (review with `git diff`)
+#
+# The smoke test runs it too (check_no_typos_in_the_repo in
+# scripts/smoke-test.sh), so a typo fails the smoke test.
+#
+# What it can and cannot do: typos holds a list of KNOWN misspellings. It is not
+# a dictionary, so it never flags a word it has not seen misspelt before. A clean
+# run means "no known typos", not "every word is valid".
+#
+# If it flags a word that is correct (a tool name, a real word it does not
+# know), add it under [default.extend-words] below. Never add a real typo
+# just to make the tool quiet. Read the finding first.
+
+[default]
+# Why: one English spelling for the whole repo, so the same word is not spelt
+# two ways. It is American: "color", "license", "summarize". To allow British
+# spelling too, remove this line (typos then accepts both).
+locale = "en-us"
+
+[files]
+# Why: by default typos skips hidden files, so .vscode/settings.json,
+# .gitignore and the .containerignore files would never be checked.
+ignore-hidden = false
+
+# Paths that are not ours, are generated, or are not prose.
+extend-exclude = [
+    # Why: git's own folder. Needed now that hidden files are checked.
+    ".git",
+    # Why: generated, full of hashes and names we do not write.
+    "bun.lock",
+    # Why: package names and version numbers, not prose.
+    "package.json",
+    "node_modules",
+]
+
+[default.extend-words]
+# Real word ("look-alikes"); typos reads the "alikes" half as a typo.
+alikes = "alikes"

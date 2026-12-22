@@ -1,0 +1,253 @@
+# omp-job-hello.yaml: the "hello world" job, omp running once with no one at
+# the keyboard.
+#
+# What it does: copies the sample project (examples/hello-repo, built into the
+# image) into an empty project folder, asks omp one question about it, writes
+# the answer to hello-result.md on the omp-job-results volume, and stops. omp
+# starts one sub-agent to read the README, so the job also proves that
+# sub-agents work, and keep their sessions in memory too. It has the same
+# safety settings, environment and memory folders as the agent
+# (kube/omp-agent.yaml), and needs no key: the model-proxy and a local model
+# server do the work.
+#
+# Run it, from the repository root, after "bash scripts/setup.sh":
+#   podman kube play kube/omp-job-hello.yaml --network omp-internal
+# Wait for it, then see its exit code (0 means it worked):
+#   podman wait omp-job-hello-pod-omp-agent
+# Read the answer from the omp-job-results volume:
+#   podman run --rm --volume omp-job-results:/results:ro --entrypoint cat localhost/agent-airlock /results/hello-result.md
+# Remove the finished job (the omp-job-results volume, and so the answer, is kept):
+#   podman kube down kube/omp-job-hello.yaml
+# In a cluster, use "kubectl apply --filename kube/omp-job-hello.yaml" instead,
+# with kube/network-policy.yaml applied too.
+#
+# How to change the session size limit: change the sizeLimit of the "memory"
+# volume below (for example 2Gi). Keep it the same as DEFAULT_SESSION_SIZE in
+# scripts/agent-flags.sh and the sizeLimit in kube/omp-agent.yaml (Podman's 1g
+# is Kubernetes' 1Gi). A cluster enforces it; "podman kube play" ignores it, so
+# a job run with Podman is limited only by your machine's memory.
+---
+# PersistentVolumeClaim: a request for a disk that outlives the job. The job
+# writes its answer here, so you can read it after the job has gone.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: omp-job-results
+  labels:
+    app.kubernetes.io/name: omp-agent
+spec:
+  # Why: one job at a time writes to it.
+  accessModes:
+    - ReadWriteOnce
+  # Why: answers are small text files.
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Job: runs a pod until its program ends, instead of keeping it running.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: omp-job-hello
+  labels:
+    app.kubernetes.io/name: omp-agent
+spec:
+  # Why: never retry. A failed run should be looked at, not repeated.
+  backoffLimit: 0
+  # template: the blueprint of the pod the Job creates.
+  template:
+    metadata:
+      # Why: the same label as the agent, so kube/network-policy.yaml gives the
+      # job exactly the agent's three destinations and nothing else.
+      labels:
+        app.kubernetes.io/name: omp-agent
+      annotations:
+        # Why: Podman only (a cluster ignores it). The job runs as user 10001,
+        # and keep-id maps that user to you on the host, so the answer it
+        # writes belongs to you.
+        io.podman.annotations.userns: "keep-id:uid=10001,gid=10001"
+    spec:
+      # Why: a Job's pod must not restart by itself when omp exits.
+      restartPolicy: Never
+      # Why: settings for the whole pod. fsGroup makes omp-job-results writable
+      # by group 10001 in a cluster, where a new disk is often owned by root.
+      securityContext:
+        fsGroup: 10001
+      # containers: the list of containers in the pod.
+      containers:
+        # Why: exactly one container per pod. The name matches the agent's.
+        - name: omp-agent
+          # Why: the image built with "podman build --target runtime". In a
+          # cluster, replace this with the image's registry address and digest.
+          image: localhost/agent-airlock
+          # Why: "Never" makes Podman use the image already on this machine and
+          # never try to download "localhost/..." from a registry.
+          imagePullPolicy: Never
+          # Why: the folder omp starts in is the project.
+          workingDir: /workspace
+          # Why: what the job does, in one shell line: copy the sample project
+          # into the empty project folder, then start omp through the image's
+          # entrypoint (its safety checks run first) with one prompt (-p), and
+          # write omp's answer to the results volume. "exec" lets omp take the
+          # shell's place, so the job's exit code is omp's.
+          #
+          # Why "--approval-mode yolo": with the starter setting (always-ask),
+          # omp would ask before starting a sub-agent, and nobody is at the
+          # keyboard to answer, so it refuses ("write" mode refuses too). This
+          # flag lifts the question for this one run only: it is not saved, and
+          # the agent's own settings (kube/omp-agent.yaml) still ask. It is safe
+          # here because the job has no credentials, no internet route, a
+          # read-only image and a sample project that is thrown away.
+          #
+          # Why "--wait-async": a sub-agent runs in the background. Without this
+          # flag, omp (-p) stops as soon as the main agent has replied, which
+          # kills the sub-agent before it has read anything, so the answer is
+          # made up and the job still exits 0. With it, omp waits for the
+          # sub-agent to finish first.
+          command:
+            - sh
+            - -c
+            - cp -R /opt/agent-airlock/hello-repo/. /workspace && exec agent-airlock-entrypoint --approval-mode yolo --wait-async -p "$OMP_HELLO_TASK" > /results/hello-result.md
+          # Why: the safety settings every pod in this project has.
+          securityContext:
+            # Why: refuse to start as root.
+            runAsNonRoot: true
+            # Why: the user number the image's USER line also uses.
+            runAsUser: 10001
+            # Why: the program files cannot be changed while it runs. Only the
+            # volumes below are writable.
+            readOnlyRootFilesystem: true
+            # Why: a program inside can never gain more rights than it started with.
+            allowPrivilegeEscalation: false
+            # Why: drop every Linux "capability" (special power); omp needs none.
+            capabilities:
+              drop:
+                - ALL
+            # Why: use the container runtime's default filter of dangerous system calls.
+            seccompProfile:
+              type: RuntimeDefault
+          # Why: "requests" is what is reserved, "limits" the most it may use.
+          # The memory limit leaves room for omp itself plus the in-memory
+          # volumes below, which count as the pod's memory.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          # env: the agent's environment (the same values as kube/omp-agent.yaml
+          # and scripts/agent-flags.sh), plus the job's task.
+          env:
+            # Why: the question omp answers. It asks for a sub-agent on purpose:
+            # the smoke test (check #28) checks that sub-agents keep their
+            # sessions in memory too.
+            - name: OMP_HELLO_TASK
+              value: Use the task tool to start one sub-agent that reads README.md, then reply with one sentence saying what this repository is.
+            # Why: all outside web traffic goes through the egress proxy, which
+            # has an allowlist (empty by default).
+            - name: HTTPS_PROXY
+              value: http://omp-egress:8888
+            - name: HTTP_PROXY
+              value: http://omp-egress:8888
+            # Why: except these names, which are reached directly on the
+            # internal network.
+            - name: NO_PROXY
+              value: omp-model-proxy,omp-otel-collector,localhost,127.0.0.1
+            # Why: telemetry (numbers only, never content) goes to our own
+            # collector, over OTLP (the OpenTelemetry protocol) on HTTP.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://omp-otel-collector:4318
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: http/protobuf
+            - name: OTEL_SERVICE_NAME
+              value: omp-agent
+            - name: OTEL_LOGS_EXPORTER
+              value: none
+            # Why: never put prompts, replies or file contents into telemetry.
+            - name: OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT
+              value: none
+            # Why: omp's data, state and cache (sessions included) go into the
+            # memory folder, never onto a disk.
+            - name: XDG_DATA_HOME
+              value: /home/omp/memory/data
+            - name: XDG_STATE_HOME
+              value: /home/omp/memory/state
+            - name: XDG_CACHE_HOME
+              value: /home/omp/memory/cache
+            # Why: pin omp's profile and folders, so a project .env cannot move them.
+            - name: OMP_PROFILE
+              value: default
+            - name: PI_PROFILE
+              value: default
+            - name: PI_CONFIG_DIR
+              value: .omp
+            - name: PI_CODING_AGENT_DIR
+              value: /home/omp/.omp/agent
+            # Why: switch off omp's Python tool (the image has no Python).
+            - name: PI_PY
+              value: "0"
+            # Why: omp's sub-agents (such as "scout") and reviewers use the
+            # "smol" and "slow" models. By default both are hosted models the
+            # job has no key for and no route to, so the sub-agent would fail.
+            # Point both at a model listed in models.yml.
+            - name: PI_SMOL_MODEL
+              value: model-proxy/qwen2.5:3b
+            - name: PI_SLOW_MODEL
+              value: model-proxy/qwen2.5:3b
+          # Why: where each volume below appears inside the container.
+          volumeMounts:
+            - name: omp-job-hello-state
+              mountPath: /home/omp/.omp
+            - name: memory
+              mountPath: /home/omp/memory
+            - name: profiles
+              mountPath: /home/omp/.omp/profiles
+            - name: tmp
+              mountPath: /tmp
+            - name: home
+              mountPath: /home/omp
+            - name: omp-job-hello-workspace
+              mountPath: /workspace
+            - name: results
+              mountPath: /results
+      # volumes: the storage the container can mount. "emptyDir" is a folder
+      # that starts empty and is deleted with the pod; "medium: Memory" keeps it
+      # in memory (a tmpfs), so nothing in it ever reaches a disk.
+      # The two emptyDirs on disk have names no other manifest uses, because
+      # "podman kube play" shares an emptyDir on disk between pods that use the
+      # same volume name.
+      volumes:
+        # Why: omp's settings folder. A job keeps no state, so it starts empty
+        # (the entrypoint copies in the starter settings) and goes with the pod.
+        - name: omp-job-hello-state
+          emptyDir: {}
+        # Why: the session folder. omp's data, state and cache live here, in
+        # memory only. The entrypoint refuses to start omp if this is not memory.
+        - name: memory
+          emptyDir:
+            medium: Memory
+            # The session size limit. To change it, see the top of this file.
+            sizeLimit: 1Gi
+        # Why: a project .env can make omp file things under another profile;
+        # this small memory folder over profiles/ means they are gone on exit.
+        - name: profiles
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        # Why: temporary files live in memory and vanish on exit.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+        # Why: the home folder lives in memory, so stray files never reach a disk.
+        - name: home
+          emptyDir:
+            medium: Memory
+        # Why: the project folder. It starts empty; the command above copies the
+        # sample project into it.
+        - name: omp-job-hello-workspace
+          emptyDir: {}
+        # Why: where the answer is written (the claim at the top of this file).
+        - name: results
+          persistentVolumeClaim:
+            claimName: omp-job-results

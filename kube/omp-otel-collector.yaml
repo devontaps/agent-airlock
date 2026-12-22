@@ -1,0 +1,255 @@
+# omp-otel-collector.yaml: the telemetry collector, where omp sends its numbers.
+#
+# What it does: omp reports what it did (which model, how many tokens, how long
+# it took) using OpenTelemetry ("OTLP", OpenTelemetry's protocol). This
+# collector receives those reports, removes every field that is not on its
+# allowlist, and writes what is left to its own log. Nothing leaves the
+# machine: in Phase 1 the collector joins omp-internal only, which has no
+# internet route.
+#
+# Why an allowlist: omp is set never to send prompts, replies or file contents
+# (content capture "none"). The allowlist is the second lock: whatever program
+# sends data here, only the fields named below survive.
+#
+# Start it (or restart it after a change), from the repository root:
+#   podman kube play --replace kube/omp-otel-collector.yaml --network omp-internal
+# Read what it received:
+#   podman logs omp-otel-collector-pod-omp-otel-collector
+# Stop it:
+#   podman kube down kube/omp-otel-collector.yaml
+# In a cluster, use "kubectl apply --filename kube/omp-otel-collector.yaml" instead.
+#
+# How to allow one more field: add its name to "allowed_keys" below, then run
+# the "podman kube play --replace" command above. Only add a field after
+# checking, in omp's source, that it never holds free text (a prompt, a file
+# path, a command), because the allowlist is what keeps content out.
+---
+# ConfigMap: a named bundle of settings kept outside the image. Here it holds
+# the collector's whole configuration, mounted into the container as the file
+# /etc/omp-otel-collector/config.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Why: the Deployment below refers to the ConfigMap by this name.
+  name: omp-otel-collector-config
+data:
+  # Why: the key becomes the file name. The "|" means the text below is kept
+  # exactly as written, as one file.
+  config.yaml: |
+    # receivers: how data comes in.
+    receivers:
+      # Why: OTLP over HTTP only, on port 4318, the standard OTLP/HTTP port.
+      # There is deliberately no gRPC listener: omp sends http/protobuf.
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+
+    # processors: what happens to data on its way through. The order they run
+    # in is set under "pipelines" at the bottom.
+    processors:
+      # Why: if data arrives faster than it can be written, refuse new data
+      # instead of using more memory than the container's limit (256Mi below).
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 200
+        spike_limit_mib: 40
+
+      # Why: span events can carry free text (an event name, an error message)
+      # in places the allowlist does not look, so every span event is dropped.
+      # "true" matches every event; "context: spanevent" says the condition
+      # is about span events, not whole spans.
+      # "propagate": if a condition ever fails, the data is dropped rather than
+      # let through unfiltered.
+      filter:
+        error_mode: propagate
+        trace_conditions:
+          - context: spanevent
+            conditions:
+              - "true"
+
+      # Why: three places can hold free text that the redaction step below does
+      # not look at, so they are emptied first:
+      #   - a span's status message (it can quote an error, which can quote content),
+      #   - span links (a link points to another span and can carry attributes;
+      #     this processor cannot edit a link's attributes one by one, so all
+      #     links are removed),
+      #   - the attributes of exemplars (sample values attached to a metric).
+      # "propagate": if a statement ever fails, the data is dropped rather than
+      # let through unfiltered.
+      transform:
+        error_mode: propagate
+        trace_statements:
+          - set(span.status.message, "")
+          - set(span.links, nil)
+        metric_statements:
+          - delete_matching_keys(exemplar.filtered_attributes, ".*")
+
+      # Why: the allowlist. Every attribute whose name is not listed here is
+      # removed, at the resource, scope, span and metric data point level.
+      # "allow_all_keys: false" makes the list the only way in; "summary:
+      # silent" stops the processor adding notes of its own about what it removed.
+      redaction:
+        allow_all_keys: false
+        allowed_keys:
+          # Why: which program sent the data (set by OTEL_SERVICE_NAME).
+          - service.name
+          # Why: which provider and operation, and which conversation and agent
+          # (IDs and names, never their content).
+          - gen_ai.provider.name
+          - gen_ai.operation.name
+          - gen_ai.conversation.id
+          - gen_ai.agent.id
+          - gen_ai.agent.name
+          # Why: which model was asked and which answered, why it stopped, and
+          # how long the first part of the answer took.
+          - gen_ai.request.model
+          - gen_ai.response.model
+          - gen_ai.response.finish_reasons
+          - gen_ai.response.time_to_first_chunk
+          # Why: token counts, the main thing the telemetry is for.
+          - gen_ai.usage.input_tokens
+          - gen_ai.usage.output_tokens
+          - gen_ai.usage.cache_read.input_tokens
+          - gen_ai.usage.cache_creation.input_tokens
+          - gen_ai.usage.reasoning.output_tokens
+          - omp.gen_ai.usage.total_tokens
+          # Why: omp's estimate of what the call cost.
+          - omp.gen_ai.cost.estimated_usd
+          - omp.gen_ai.cost.input_usd
+          - omp.gen_ai.cost.output_usd
+          # Why: which tool ran and how it ended (never its arguments or result),
+          # which step of the agent's work this was, and the kind of any error.
+          - gen_ai.tool.name
+          - gen_ai.tool.call.id
+          - omp.gen_ai.tool.status
+          - omp.gen_ai.agent.step.number
+          - omp.gen_ai.agent.step.count
+          - error.type
+        summary: silent
+
+      # Why: group data for a moment before writing it, so the log gets fewer,
+      # larger entries.
+      batch: {}
+
+    # exporters: where data goes out.
+    exporters:
+      # Why: "debug" writes what is left to the collector's own log, in full
+      # ("detailed"), so you and the smoke test can read it with "podman logs".
+      debug:
+        verbosity: detailed
+
+    # service: which of the parts above are switched on, and in what order.
+    service:
+      # Why: the collector can also report about itself on an extra port; it is
+      # not needed, so that is switched off and no extra port is opened.
+      telemetry:
+        metrics:
+          level: none
+      pipelines:
+        # Why: traces (spans) and metrics only. There is deliberately no "logs"
+        # pipeline: a log record's body is free text, so logs are never kept.
+        # The processors run in the order listed: limit memory, drop span
+        # events, empty the fields redaction cannot see, apply the allowlist,
+        # then batch.
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, filter, transform, redaction, batch]
+          exporters: [debug]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, filter, transform, redaction, batch]
+          exporters: [debug]
+---
+# Deployment: tells Kubernetes (or Podman) to keep one copy of the collector running.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  # Why: the name other pods use to find it; "omp-otel-collector" is also the Service name.
+  name: omp-otel-collector
+  labels:
+    app.kubernetes.io/name: omp-otel-collector
+spec:
+  # Why: one collector is enough; two would only be needed for high availability.
+  replicas: 1
+  # Why: the Deployment manages the pods that carry this label.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omp-otel-collector
+  # template: the blueprint of the pod the Deployment creates.
+  template:
+    metadata:
+      # Why: the label the Service and the cluster's NetworkPolicy select on.
+      labels:
+        app.kubernetes.io/name: omp-otel-collector
+    spec:
+      # containers: the list of containers in the pod.
+      containers:
+        # Why: exactly one container per pod, so nothing shares the collector's network.
+        - name: omp-otel-collector
+          # Why: the image built from otel-collector/Containerfile. In a
+          # cluster, replace this with the image's registry address and digest.
+          image: localhost/omp-otel-collector
+          # Why: "Never" makes Podman use the image already on this machine and
+          # never try to download "localhost/..." from a registry.
+          imagePullPolicy: Never
+          # Why: the port the OTLP receiver listens on.
+          ports:
+            - containerPort: 4318
+          # Why: the safety settings every pod in this project has.
+          securityContext:
+            # Why: refuse to start as root.
+            runAsNonRoot: true
+            # Why: the user number the image's USER line also uses.
+            runAsUser: 10001
+            # Why: the collector writes no files (its log goes to the container
+            # log), so the root filesystem is read-only and nothing is mounted writable.
+            readOnlyRootFilesystem: true
+            # Why: a program inside can never gain more rights than it started with.
+            allowPrivilegeEscalation: false
+            # Why: drop every Linux "capability" (special power); the collector needs none.
+            capabilities:
+              drop:
+                - ALL
+            # Why: use the container runtime's default filter of dangerous system calls.
+            seccompProfile:
+              type: RuntimeDefault
+          # Why: a small, fixed amount of CPU and memory. "requests" is what is
+          # reserved; "limits" is the most it may use. memory_limiter above
+          # keeps the collector under the memory limit.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          # Why: show the ConfigMap above to the collector, read-only.
+          volumeMounts:
+            - name: config
+              mountPath: /etc/omp-otel-collector
+              readOnly: true
+      # Why: the volumes the container can mount. This one is the ConfigMap above.
+      volumes:
+        - name: config
+          configMap:
+            name: omp-otel-collector-config
+---
+# Service: a stable name and address for the collector. The agent uses it as
+# http://omp-otel-collector:4318. "ClusterIP" means reachable only from inside
+# the cluster (or the internal Podman network), never from outside.
+apiVersion: v1
+kind: Service
+metadata:
+  name: omp-otel-collector
+  labels:
+    app.kubernetes.io/name: omp-otel-collector
+spec:
+  type: ClusterIP
+  # Why: send traffic to the pod that has this label.
+  selector:
+    app.kubernetes.io/name: omp-otel-collector
+  ports:
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318

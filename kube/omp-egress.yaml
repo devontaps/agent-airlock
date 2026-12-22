@@ -1,0 +1,120 @@
+# omp-egress.yaml: the egress proxy, the agent's only door to the internet.
+#
+# What it does: the agent has no internet route. When it needs a website, it asks
+# this proxy, and the proxy lets it through only if the domain is on the allowlist.
+# The allowlist starts EMPTY, so by default nothing gets through.
+#
+# Start it (or reload it after an allowlist change), from the repository root:
+#   podman kube play --replace kube/omp-egress.yaml --network omp-internal --network omp-outside
+# Stop it:
+#   podman kube down kube/omp-egress.yaml
+# In a cluster, use "kubectl apply --filename kube/omp-egress.yaml" instead.
+#
+# How to allow a domain: add one line to the "allowlist" below (under "data:"),
+# for example "example.com", or "*.example.com" for every subdomain too. Then run
+# the "podman kube play --replace" command above, so the proxy starts again with
+# the new list. One domain per line; a line that starts with # is a comment.
+---
+# ConfigMap: a named bundle of settings kept outside the image. Here it holds the
+# allowlist, so you change the list without rebuilding anything. It is mounted
+# into the proxy's container as the file /etc/omp-egress/allowlist.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # Why: the Deployment below refers to the ConfigMap by this name.
+  name: omp-egress-allowlist
+data:
+  # Why: the key becomes the file name. Empty on purpose: an empty file means
+  # "allow nothing".
+  allowlist: ""
+---
+# Deployment: tells Kubernetes (or Podman) to keep one copy of the proxy running.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  # Why: the name other pods use to find it; "omp-egress" is also the Service name.
+  name: omp-egress
+  labels:
+    app.kubernetes.io/name: omp-egress
+spec:
+  # Why: one proxy is enough; two would only be needed for high availability.
+  replicas: 1
+  # Why: the Deployment manages the pods that carry this label.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omp-egress
+  # template: the blueprint of the pod the Deployment creates.
+  template:
+    metadata:
+      # Why: the label the Service and the cluster's NetworkPolicy select on.
+      labels:
+        app.kubernetes.io/name: omp-egress
+    spec:
+      # containers: the list of containers in the pod.
+      containers:
+        # Why: exactly one container per pod, so nothing shares the proxy's network.
+        - name: omp-egress
+          # Why: the image built with "podman build --target egress". In a cluster,
+          # replace this with the image's registry address and digest.
+          image: localhost/agent-airlock-egress
+          # Why: "Never" makes Podman use the image already on this machine and
+          # never try to download "localhost/..." from a registry.
+          imagePullPolicy: Never
+          # Why: the port the proxy listens on.
+          ports:
+            - containerPort: 8888
+          # Why: the safety settings every pod in this project has.
+          securityContext:
+            # Why: refuse to start as root.
+            runAsNonRoot: true
+            # Why: the user number the image's USER line also uses.
+            runAsUser: 10001
+            # Why: the proxy writes no files, so the root filesystem is read-only.
+            readOnlyRootFilesystem: true
+            # Why: a program inside can never gain more rights than it started with.
+            allowPrivilegeEscalation: false
+            # Why: drop every Linux "capability" (special power); the proxy needs none.
+            capabilities:
+              drop:
+                - ALL
+            # Why: use the container runtime's default filter of dangerous system calls.
+            seccompProfile:
+              type: RuntimeDefault
+          # Why: a small, fixed amount of CPU and memory. "requests" is what is
+          # reserved; "limits" is the most it may use.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          # Why: show the allowlist ConfigMap to the proxy, read-only.
+          volumeMounts:
+            - name: allowlist
+              mountPath: /etc/omp-egress
+              readOnly: true
+      # Why: the volumes the container can mount. This one is the ConfigMap above.
+      volumes:
+        - name: allowlist
+          configMap:
+            name: omp-egress-allowlist
+---
+# Service: a stable name and address for the proxy. The agent uses it as
+# http://omp-egress:8888. "ClusterIP" means reachable only from inside the
+# cluster (or the internal Podman network), never from outside.
+apiVersion: v1
+kind: Service
+metadata:
+  name: omp-egress
+  labels:
+    app.kubernetes.io/name: omp-egress
+spec:
+  type: ClusterIP
+  # Why: send traffic to the pod that has this label.
+  selector:
+    app.kubernetes.io/name: omp-egress
+  ports:
+    - name: proxy
+      port: 8888
+      targetPort: 8888

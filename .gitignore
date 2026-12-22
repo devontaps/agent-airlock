@@ -1,0 +1,86 @@
+# If you prefer the allow list template instead of the deny list, see community template:
+# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
+#
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Code coverage profiles and other test artifacts
+*.out
+coverage.html
+coverage.txt
+coverage.xml
+*.coverprofile
+profile.cov
+
+# Dependency directories (remove the comment below to include it)
+# vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# env file
+.env
+
+# Editor/IDE
+# .idea/
+# .vscode/
+
+# Linux
+# Backup files created by editors and tools (e.g. gedit, nano, emacs)
+*~
+
+# Temporary files created when a file is deleted while still open
+.fuse_hidden*
+
+# KDE directory preferences
+.directory
+
+# Trash folders on removable or non-root partitions
+.Trash-*
+
+# Files left behind when an open file is removed over NFS
+.nfs*
+
+# Output captured by nohup
+nohup.out
+
+# macOS
+# Finder folder settings, and custom folder icons (the name ends in a carriage return)
+.DS_Store
+Icon[\r]
+# Disk and Finder metadata
+.AppleDouble
+.LSOverride
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+# Resource-fork files that macOS writes on non-Mac disks (for example a USB drive)
+._*
+
+# Windows
+# Thumbnail caches, and desktop shortcut files
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+*.lnk
+# Recycle bin folder
+$RECYCLE.BIN/
+# Crash dumps
+*.stackdump
+
+# Zensical build output
+/docs/site/

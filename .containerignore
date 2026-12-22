@@ -1,0 +1,31 @@
+# .containerignore: keeps everything that is not a build input out of the build.
+#
+# Why: only what the build needs goes into it. Anything else (notes, docs, tests,
+# secrets by accident, the .git folder) would slow the build down, change image
+# cache results for no reason, and could end up inside an image.
+#
+# How it works: the first line ignores every path. Each "!" line after it lets
+# one path back in. To let a new file or folder into the build, add a "!" line
+# for it below, and nowhere else.
+
+# Why: deny everything first, so a new file is excluded until someone allows it.
+*
+
+# Why: the pinned omp version and its lockfile. The "install" stage needs both.
+!package.json
+!bun.lock
+
+# Why: the script the image runs when it starts.
+!entrypoint.sh
+
+# Why: the starter settings and the sample project that are copied into the image.
+# The "/**" form lets in the folder and everything below it.
+!examples/omp-defaults/**
+!examples/hello-repo/**
+
+# Why: each of these folders holds the code and config of one extra image.
+!model-proxy/**
+!otel-collector/**
+
+# Why: the egress image copies its proxy settings from this folder.
+!egress/**

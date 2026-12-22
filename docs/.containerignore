@@ -1,0 +1,5 @@
+# Only zensical.toml, content/ and the Caddyfile are needed to build the image
+*
+!zensical.toml
+!content/
+!Caddyfile

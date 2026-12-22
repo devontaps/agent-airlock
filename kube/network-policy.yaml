@@ -1,0 +1,238 @@
+# network-policy.yaml: who may talk to whom, for a real Kubernetes cluster.
+#
+# What it does: first it blocks all traffic to and from every pod in the
+# namespace ("default deny"). Then it opens only what each pod needs:
+#   - the agent (and the hello-world job, which carries the agent's label) may
+#     reach the model-proxy on 8080, the egress proxy on 8888, the telemetry
+#     collector on 4318, and the cluster's name lookup (DNS). Nothing else.
+#   - the egress proxy may go out on HTTPS (TCP 443) only, plus DNS. Plain
+#     HTTP is not allowed out.
+#   - the model-proxy may go out to its upstream model server only, plus DNS.
+#   - the collector may not go out at all (Phase 1 keeps telemetry here).
+#
+# Locally this file does nothing: "podman kube play" ignores NetworkPolicy.
+# There, the same rules come from the Podman networks: the agent is only on
+# omp-internal, which has no route out (see scripts/setup.sh).
+#
+# Apply it in a cluster, in the same namespace as the other files in kube/:
+#   kubectl apply --filename kube/network-policy.yaml
+# Your cluster's network plugin must support NetworkPolicy (most do, for
+# example Calico or Cilium); without one, these rules are silently ignored.
+#
+# Labels: each policy picks pods by the label app.kubernetes.io/name, which
+# every manifest in kube/ sets.
+---
+# Why: block everything by default. "podSelector: {}" means every pod in the
+# namespace; listing both directions with no rules means nothing in, nothing
+# out. The policies below then each open one door.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Why: the agent (and the job) may reach exactly three services and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-agent-egress
+spec:
+  # Why: the agent pod and the hello-world job both carry this label.
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-agent
+  policyTypes:
+    - Egress
+  egress:
+    # Why: the model-proxy, the agent's only way to a model.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-model-proxy
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Why: the egress proxy, the agent's only way to a website.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-egress
+      ports:
+        - protocol: TCP
+          port: 8888
+    # Why: the telemetry collector (OTLP over HTTP).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-otel-collector
+      ports:
+        - protocol: TCP
+          port: 4318
+    # Why: DNS, so the names above can be looked up. It is the cluster's DNS
+    # service (kube-dns, in the kube-system namespace), on port 53.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Why: the model-proxy accepts connections from the agent only, on its port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-model-proxy-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-model-proxy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-agent
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+# Why: the model-proxy may go out to its upstream model server only (plus DNS
+# to find it). Phase 1's upstream is a local Ollama server, which listens on
+# TCP 11434. If you point the model-proxy at another server (its ConfigMap in
+# kube/omp-model-proxy.yaml), change this port to match, for example 443 for
+# an HTTPS address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-model-proxy-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-model-proxy
+  policyTypes:
+    - Egress
+  egress:
+    # Why: the upstream model server's port.
+    - ports:
+        - protocol: TCP
+          port: 11434
+    # Why: DNS, to look up the upstream's name.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Why: Ollama (kube/omp-ollama.yaml) accepts connections from the model-proxy
+# only, on its port. It has no egress rule on purpose: with default deny it
+# cannot reach anything, so it cannot download models by itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-ollama-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-ollama
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-model-proxy
+      ports:
+        - protocol: TCP
+          port: 11434
+---
+# Why: the egress proxy accepts connections from the agent only, on its port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-egress-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-egress
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-agent
+      ports:
+        - protocol: TCP
+          port: 8888
+---
+# Why: the egress proxy may go out on HTTPS (TCP 443) only, to any address,
+# because its allowlist (not this policy) decides which domains are allowed.
+# Plain HTTP (port 80) is not allowed out. Plus DNS, to look up domains.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-egress-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-egress
+  policyTypes:
+    - Egress
+  egress:
+    # Why: HTTPS to any address.
+    - ports:
+        - protocol: TCP
+          port: 443
+    # Why: DNS, to look up the allowed domains.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# Why: the collector accepts telemetry from the agent only, on the OTLP/HTTP
+# port. It has no egress policy of its own, so the default deny above keeps
+# it from going out at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: omp-otel-collector-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: omp-otel-collector
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: omp-agent
+      ports:
+        - protocol: TCP
+          port: 4318

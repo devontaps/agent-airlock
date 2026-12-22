@@ -1,0 +1,28 @@
+# Runs the production docs image from the Containerfile locally, hardened the way an orchestrator
+# would run it. Nothing to install apart from podman. Run from the repo root:
+#   podman-compose -f docs/compose.yaml up --build   -> http://localhost:8080
+#   podman-compose -f docs/compose.yaml down
+# Set DOCS_PORT to use another port, and SITE_URL to set the URL the site is published at.
+
+# Without a name the project is called after this folder ("docs"), which clashes with other repos
+name: agent-airlock-docs
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Containerfile
+      args:
+        SITE_URL: ${SITE_URL:-}
+    image: localhost/agent-airlock-docs:dev
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    # Loopback only; both families so "localhost" works whether it resolves to 127.0.0.1 or ::1
+    ports:
+      - "127.0.0.1:${DOCS_PORT:-8080}:8080"
+      - "[::1]:${DOCS_PORT:-8080}:8080"

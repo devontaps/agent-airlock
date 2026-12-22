@@ -1,0 +1,19 @@
+# Starter settings for omp. They are copied to ~/.omp/agent/config.yml the first
+# time the container starts, and never overwritten afterwards, so your changes
+# are kept. Change a value with: omp config set <key> <value>
+
+tools:
+  # When should omp ask you before it acts?
+  #   always-ask  ask before anything that is not just reading (secure default)
+  #   write       let it read and edit files in your project, ask before the rest
+  #   yolo        never ask (omp's own default)
+  approvalMode: always-ask
+
+browser:
+  # The basic image has no web browser. Using "with-browser"? Change to true.
+  enabled: false
+
+startup:
+  # Turned off because omp's first-run provider screen offers online sign-ins,
+  # which cannot work here: the agent has no direct internet access.
+  setupWizard: false

@@ -1,0 +1,55 @@
+# Containerfile for the model-proxy: our small Go reverse proxy.
+#
+# Build (the build context is this folder):
+#   podman build --tag localhost/omp-model-proxy model-proxy
+# The final image holds one static program and the CA certificates, nothing
+# else: no shell, no package manager.
+
+# Why: the Go version is pinned by digest (the fingerprint of the exact image
+# contents), so a rebuild can never pick up a changed image by surprise. The
+# digest is the multi-architecture "index" digest, so the same line works on
+# x86-64 and ARM machines. Checked on 2026-11-28.
+# To refresh it, from a machine with Podman:
+#   podman pull docker.io/library/golang:1.26
+#   podman image inspect --format '{{.RepoDigests}}' docker.io/library/golang:1.26
+# Two digests are printed; the right one is the one for which
+#   podman manifest inspect docker.io/library/golang@sha256:<digest>
+# prints "application/vnd.oci.image.index.v1+json" on its first mediaType line.
+ARG GO_IMAGE=docker.io/library/golang:1.26@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5
+
+# ---------------------------------------------------------------------------
+# Stage build: compile the proxy into one static program
+# ---------------------------------------------------------------------------
+# Why: the Go toolchain is large and must not end up in the final image.
+FROM ${GO_IMAGE} AS build
+WORKDIR /src
+
+# Why: copy only the module file and the Go sources (the proxy has no
+# dependencies, so there is nothing to download first).
+COPY go.mod ./
+COPY *.go ./
+
+# Why: CGO_ENABLED=0 gives a fully static program that runs on "scratch";
+# -trimpath removes build-machine paths from the binary, so builds are
+# repeatable; the tests are not run here because CI and developers run them.
+RUN CGO_ENABLED=0 go build -trimpath -o /omp-model-proxy .
+
+# ---------------------------------------------------------------------------
+# Stage final: the program and the CA certificates on an empty image
+# ---------------------------------------------------------------------------
+# Why: "scratch" is an empty image, so there is nothing to attack but the proxy.
+FROM scratch
+
+# Why: Phase 3 talks HTTPS to Azure, and a program on "scratch" has no
+# certificate list of its own.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+# Why: the program itself.
+COPY --from=build /omp-model-proxy /omp-model-proxy
+
+# Why: never run as root (a number, because "scratch" has no user names).
+USER 10001:10001
+
+# Why: the config file comes from a ConfigMap (Kubernetes) or a mounted file
+# (Podman) at this path.
+ENTRYPOINT ["/omp-model-proxy", "--config", "/etc/omp-model-proxy/config.json"]
