@@ -1,4 +1,5 @@
-# .grype.yaml: settings for the Grype vulnerability scan (read by the "security" workflow).
+# .grype.yaml: settings for the Grype vulnerability scans (read by the "Scan source files" and
+# "Scan built images" workflows).
 #
 # In plain words: this lists findings we looked at and chose to accept, with the reason.
 # Each entry needs a "Why" and a re-check date. Never add an entry without both.

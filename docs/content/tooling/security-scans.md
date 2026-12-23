@@ -5,19 +5,19 @@ report.
 
 | Workflow | File | When it runs |
 |---|---|---|
-| `security` | `.github/workflows/security.yml` | Pull requests, pushes to `master`, daily at 05:17 UTC, by hand. |
-| `image-scans` | `.github/workflows/image-scans.yml` | Daily at 05:47 UTC, by hand, and when image inputs change. |
-| `collector-updates` | `.github/workflows/collector-updates.yml` | Every Monday at 06:43 UTC, and by hand. |
+| Scan source files | `.github/workflows/security.yml` | Pull requests, pushes to `master`, daily 05:17 UTC, by hand. |
+| Scan built images | `.github/workflows/image-scans.yml` | Daily 05:47 UTC, by hand, and when image inputs change. |
+| Collector update reminder | `.github/workflows/collector-updates.yml` | Every Monday at 06:43 UTC, and by hand. |
 
 !!! note
-    Neither workflow has run on GitHub yet, so what this page says about them comes from reading the files and
-    from running the same tools on a laptop. Check the first runs.
+    "Scan source files" and "Scan built images" have run on GitHub for pull requests. "Collector update reminder"
+    has not run yet, so what this page says about it comes from reading the files. Check its first run.
 
 !!! note
     In a public repository, GitHub pauses scheduled runs after 60 days without activity. "Daily" and "weekly" are
     goals, not promises.
 
-## The `security` workflow
+## Scan source files (`security.yml`)
 
 It checks the files in the repository, not the built images. The scan steps run one after the other, and each one
 runs even when an earlier scan fails, so one problem never hides another. Grype is the exception: it reads the list
@@ -52,12 +52,13 @@ grype dir:. --only-fixed --show-suppressed
     Whether the action's report shows the `(suppressed)` rows has not been checked on GitHub yet. Check the first
     run's summary.
 
-## The `image-scans` workflow
+## Scan built images (`image-scans.yml`)
 
-The `security` workflow reads files. This one builds the images and checks what is inside them: the operating system
-packages and the programs. It covers the five images in `scripts/images.txt` and the docs image.
+The "Scan source files" workflow reads files. This one builds the images and checks what is inside them: the
+operating system packages and the programs. It covers the five images in `scripts/images.txt` and the docs image.
 
-- `scripts/images-matrix.sh` turns `scripts/images.txt` into the list of images, so the workflow has no list of its own.
+- `scripts/images-matrix.sh` turns `scripts/images.txt` into the list of images, so the workflow has no list
+  of its own.
 - Each image gets its own job, all at the same time. A failing image does not stop the others.
 - `scripts/build-image-archive.sh` builds the image with Podman, the way `setup.sh` does, and saves it as a file.
 - Syft lists the packages. Grype and Trivy check them.
@@ -75,7 +76,7 @@ On pull requests and pushes it runs only when something an image is built from c
     next base image bump. Whether Syft and Grype accept the saved image file the way the workflow passes it has not
     been checked on GitHub yet.
 
-## The `collector-updates` workflow
+## Collector update reminder (`collector-updates.yml`)
 
 The `otel-collector/` image is built from a list of parts in `otel-collector/builder-config.yaml`, each pinned to a
 version. This workflow compares those versions, and the builder version in `otel-collector/Containerfile`, with the

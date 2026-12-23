@@ -1,13 +1,13 @@
 # agent-airlock
 
-[![security][security-badge]][security-link]
-[![image-scans][images-badge]][images-link]
+[![Scan source files][security-badge]][security-link]
+[![Scan built images][images-badge]][images-link]
 [![License: Apache 2.0][license-badge]][license-link]
 
 [security-badge]: https://github.com/devontaps/agent-airlock/actions/workflows/security.yml/badge.svg?branch=master
-[security-link]: https://github.com/devontaps/agent-airlock/actions/workflows/security.yml
+[security-link]: https://github.com/devontaps/agent-airlock/actions/workflows/security.yml?query=branch%3Amaster
 [images-badge]: https://github.com/devontaps/agent-airlock/actions/workflows/image-scans.yml/badge.svg?branch=master
-[images-link]: https://github.com/devontaps/agent-airlock/actions/workflows/image-scans.yml
+[images-link]: https://github.com/devontaps/agent-airlock/actions/workflows/image-scans.yml?query=branch%3Amaster
 [license-badge]: https://img.shields.io/badge/License-Apache_2.0-blue.svg
 [license-link]: LICENSE
 
