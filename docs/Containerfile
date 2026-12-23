@@ -24,7 +24,7 @@ COPY --from=mermaid /mermaid/node_modules/mermaid/LICENSE ./content/javascripts/
 RUN if [ -n "$SITE_URL" ]; then sed -i "s|^site_url = .*|site_url = \"$SITE_URL\"|" zensical.toml; fi \
  && zensical build --strict
 
-FROM docker.io/library/caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
+FROM docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 # The binary may bind ports below 1024; port 8080 doesn't need that, and orchestrators that drop
 # all capabilities can refuse to start a binary that asks for one
 RUN setcap -r /usr/bin/caddy

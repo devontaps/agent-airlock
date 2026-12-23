@@ -7,14 +7,14 @@ single binary and is configured with a short `Caddyfile`. In this image it does 
 ## The image
 
 ```text
-docker.io/library/caddy:2.11.8-alpine@sha256:f6228111e5fafa1a5238258d0858e103f10599b8d1659a146e7726681a002bb9
+docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ```
 
 The official image runs as root and listens on ports 80 and 443. The second stage of `docs/Containerfile` changes
 that so it suits container platforms:
 
 ```dockerfile
-FROM docker.io/library/caddy:2.11.8-alpine@sha256:…
+FROM docker.io/library/caddy:2.11.9-alpine@sha256:…
 RUN setcap -r /usr/bin/caddy
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /docs/site /srv
@@ -81,7 +81,7 @@ Check a changed `Caddyfile` without building the image:
 
 ```sh
 podman run --rm -v "$PWD/docs/Caddyfile:/etc/caddy/Caddyfile:ro,Z" \
-  docker.io/library/caddy:2.11.8-alpine caddy validate --config /etc/caddy/Caddyfile
+  docker.io/library/caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile
 ```
 
 Then rebuild and look at the result: see [Viewing the docs](../guides/viewing.md).

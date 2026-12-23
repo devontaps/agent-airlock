@@ -78,7 +78,7 @@ with several registries, and a short name would make it ask which one to use.
 
 ### Pinned digests
 
-Images are pinned by tag and digest, e.g. `caddy:2.11.8-alpine@sha256:…`. When a digest is present, Podman uses it,
+Images are pinned by tag and digest, e.g. `caddy:2.11.9-alpine@sha256:…`. When a digest is present, Podman uses it,
 so you always get exactly the tested image even if the tag is republished.
 
 ### `:Z` on mounts
