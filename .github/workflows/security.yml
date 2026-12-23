@@ -1,0 +1,126 @@
+# security.yml: version 0.1 of the security scans.
+#
+# In plain words: this checks the files in the repository for known
+# vulnerabilities, leaked secrets and risky settings. It runs on every pull
+# request, on every push to master, once a day, and by hand.
+#
+# What it scans (version 0.1 looks at files only, not at built images):
+#   - Syft lists every package named in the lockfiles (the SBOM, a parts list).
+#   - Grype checks that list against known vulnerabilities.
+#   - Trivy checks the same files for high and critical problems, including risky settings in the
+#     Containerfiles and Kubernetes YAML, and looks for leaked secrets of any severity.
+#
+# Why daily: a package that is clean today can get a new advisory tomorrow. GitHub pauses scheduled runs
+# after 60 days without repository activity, so "daily" is a goal, not a promise.
+#
+# Not in version 0.1: image scans, uploading to the GitHub Security tab, and an
+# automatic dependency updater. They come in later versions.
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+# Why: the scans only read the code, so the token gets read access and nothing else.
+permissions:
+  contents: read
+
+# Why: a newer run on the same branch makes the older one pointless.
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  files:
+    name: Scan repository files
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Get the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Step 1: list the packages (the SBOM).
+      - name: Syft, list the packages
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ runner.temp }}/sbom.spdx.json
+          upload-artifact: false
+
+      # Step 2: look the packages up in the Grype vulnerability list.
+      # Why `!cancelled()` on every scan: one failing scan must not hide the results of the next.
+      - name: Grype, check the package list
+        id: grype
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: ${{ runner.temp }}/sbom.spdx.json
+          config: .grype.yaml
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: true
+          output-format: table
+          output-file: grype-report.txt
+
+      # Step 3: Trivy looks at the files itself and finds more kinds of problem.
+      - name: Trivy, check files and settings
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          output: trivy-report.txt
+
+      # Why a separate step: a leaked secret matters at any severity, so this one has no severity filter.
+      - name: Trivy, look for leaked secrets
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          exit-code: "1"
+          format: table
+          output: trivy-secrets.txt
+
+      # Why: with `output:` set, Trivy writes only to a file, so show the findings in the run summary too.
+      - name: Show the findings in the run summary
+        if: ${{ !cancelled() }}
+        run: |
+          for report in grype-report.txt trivy-report.txt trivy-secrets.txt; do
+            if [ -s "$report" ]; then
+              {
+                echo "### $report"
+                echo '```text'
+                cat "$report"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      # Why: keep the reports even when a scan fails, so you can read what it found.
+      - name: Keep the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-reports
+          path: |
+            ${{ runner.temp }}/sbom.spdx.json
+            grype-report.txt
+            trivy-report.txt
+            trivy-secrets.txt
+          if-no-files-found: ignore
+          retention-days: 30

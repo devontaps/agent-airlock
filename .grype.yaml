@@ -1,0 +1,21 @@
+# .grype.yaml: settings for the Grype vulnerability scan (read by the "security" workflow).
+#
+# In plain words: this lists findings we looked at and chose to accept, with the reason.
+# Each entry needs a "Why" and a re-check date. Never add an entry without both.
+
+# Why: accepted findings stay out of the pass or fail result, but still appear in the report
+# marked "(suppressed)", so they are not forgotten. The same flag on your computer:
+#   grype dir:. --only-fixed --show-suppressed
+show-suppressed: true
+
+ignore:
+  # Why: zod 3.25.76 comes in through puppeteer-core 25.3.0 and then chromium-bidi 16.0.1, which asks
+  # for zod ^3.24.1 (that range excludes 4.x). The advisory (zod below 4.6.6) describes memory use
+  # growing when a very large array is checked against an array rule with no length limit. Only
+  # zod 4.6.6 is fixed, so there is no fixed 3.x to move to, and we can't change another
+  # package's version range. We did not test whether our use of zod can hit this.
+  # Look at it again by 2027-03-31, or sooner when puppeteer-core or chromium-bidi allows zod 4.
+  - vulnerability: GHSA-mrhx-c7xc-m3w5
+    package:
+      name: zod
+      type: npm

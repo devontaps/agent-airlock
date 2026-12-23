@@ -32,7 +32,7 @@ flowchart TB
     end
     internet(["the internet<br/>(only websites on the allowlist)"])
 
-    project --> agent
+    project <--> agent
     agent -->|"ask the AI"| modelproxy
     agent -->|"a website"| egress
     agent -->|"report"| collector
@@ -40,8 +40,9 @@ flowchart TB
     egress --> internet
 ```
 
-Read it top to bottom: your project folder goes into the agent, and everything the agent does goes down through one
-of the three clerks. The agent is never connected to Ollama or to the internet directly.
+Read it top to bottom: your project folder is shared with the agent (it reads and changes your files), and everything
+the agent does goes down through one of the three clerks. The agent is never connected to Ollama or to the
+internet directly.
 
 ## What each part does
 
