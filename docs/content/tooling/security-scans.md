@@ -1,10 +1,12 @@
 # Security scans
 
-Two GitHub Actions workflows watch the repository for known problems. Neither one changes any file. They only report.
+Three GitHub Actions workflows watch the repository for known problems. None of them changes any file. They only
+report.
 
 | Workflow | File | When it runs |
 |---|---|---|
 | `security` | `.github/workflows/security.yml` | Pull requests, pushes to `master`, daily at 05:17 UTC, by hand. |
+| `image-scans` | `.github/workflows/image-scans.yml` | Daily at 05:47 UTC, by hand, and when image inputs change. |
 | `collector-updates` | `.github/workflows/collector-updates.yml` | Every Monday at 06:43 UTC, and by hand. |
 
 !!! note
@@ -46,6 +48,29 @@ grype dir:. --only-fixed --show-suppressed
 !!! note
     Whether the action's report shows the `(suppressed)` rows has not been checked on GitHub yet. Check the first
     run's summary.
+
+## The `image-scans` workflow
+
+The `security` workflow reads files. This one builds the images and checks what is inside them: the operating system
+packages and the programs. It covers the five images in `scripts/images.txt` and the docs image.
+
+- `scripts/images-matrix.sh` turns `scripts/images.txt` into the list of images, so the workflow has no list of its own.
+- Each image gets its own job, all at the same time. A failing image does not stop the others.
+- `scripts/build-image-archive.sh` builds the image with Podman, the way `setup.sh` does, and saves it as a file.
+- Syft lists the packages. Grype and Trivy check them.
+- A **Critical** vulnerability that has a fix fails the run. **High** findings are only listed in the run summary,
+  because most of them are packages in the base images that need the pinned base image to be bumped. Grype's table
+  lists every finding that has a fix, at any severity.
+- `.grype.yaml` applies to Grype only, so the accepted `zod` finding is marked there. Trivy does not read it and still
+  lists that finding. It is High, so it does not fail the run.
+
+On pull requests and pushes it runs only when something an image is built from changes. The third-party images
+(Ollama and so on) are not scanned yet.
+
+!!! note
+    A first run will probably show High findings in the egress and agent images. Treat the list as a to-do for the
+    next base image bump. Whether Syft and Grype accept the saved image file the way the workflow passes it has not
+    been checked on GitHub yet.
 
 ## The `collector-updates` workflow
 

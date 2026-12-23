@@ -120,7 +120,7 @@ Both use the same safety settings. The smoke test checks that the two never disa
 | `scripts/platform/` | Small per-system adapters (Linux and WSL2, macOS) for the few things that differ between systems. |
 | `examples/` | Starter settings for omp, and a sample project for the hello job. |
 | `docs/` | These pages. |
-| `.github/workflows/` | The [security scans](../tooling/security-scans.md) and the weekly collector update check. |
+| `.github/workflows/` | The [security scans](../tooling/security-scans.md), the image scans and the weekly collector update check. |
 
 ## Today and later
 
