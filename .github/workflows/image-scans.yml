@@ -1,8 +1,9 @@
-# image-scans.yml: version 0.1 of the scans of the BUILT images.
+# image-scans.yml: the "Scan built images" workflow.
 #
-# In plain words: security.yml checks the files in the repository. This workflow builds every
-# image the project makes, then checks what is really inside each one: the operating system
-# packages and the programs. The images are the five in scripts/images.txt plus the docs image.
+# In plain words: the "Scan source files" workflow (security.yml) checks the files in the
+# repository. This workflow builds every image the project makes, then checks what is really
+# inside each one: the operating system packages and the programs. The images are the five in
+# scripts/images.txt plus the docs image.
 #
 # For each image:
 #   - Syft lists the packages (the SBOM, a parts list).
@@ -15,9 +16,9 @@
 # When it runs: daily, by hand, and on pull requests or pushes to master that change something
 # an image is built from. Building six images takes a while, so other changes skip it.
 #
-# Not in version 0.1: scanning the third-party images (Ollama and so on), uploading to the
+# Not done here: scanning the third-party images (Ollama and so on), uploading to the
 # GitHub Security tab, signing, and an automatic base image updater.
-name: image-scans
+name: Scan built images
 
 on:
   pull_request:

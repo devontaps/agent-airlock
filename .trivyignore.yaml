@@ -1,4 +1,4 @@
-# .trivyignore.yaml: findings the Trivy file scan should skip (read by the "security" workflow).
+# .trivyignore.yaml: findings the Trivy file scan should skip (read by the "Scan source files" workflow).
 #
 # In plain words: this lists findings we looked at and chose to accept, with the reason.
 # It mirrors the accepted entries in .grype.yaml, because Trivy does not read that file. When you

@@ -1,4 +1,5 @@
-# collector-updates.yml: a weekly reminder when our OpenTelemetry collector has newer parts.
+# collector-updates.yml: the "Collector update reminder" workflow. A weekly reminder when our
+# OpenTelemetry collector has newer parts.
 #
 # In plain words: once a week this runs scripts/check-collector-updates.sh, which compares the
 # versions in otel-collector/builder-config.yaml (and the builder in the Containerfile) with the
@@ -9,7 +10,7 @@
 # Why a reminder and not an automatic update: the versions must move together (the builder
 # config says so), the stable parts get renamed versions (v0.x becomes v1.x), and a person
 # has to build the image and run the smoke test before the change is safe.
-name: collector-updates
+name: Collector update reminder
 
 on:
   schedule:

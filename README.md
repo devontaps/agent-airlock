@@ -1,5 +1,16 @@
 # agent-airlock
 
+[![Scan source files][security-badge]][security-link]
+[![Scan built images][images-badge]][images-link]
+[![License: Apache 2.0][license-badge]][license-link]
+
+[security-badge]: https://github.com/devontaps/agent-airlock/actions/workflows/security.yml/badge.svg?branch=master
+[security-link]: https://github.com/devontaps/agent-airlock/actions/workflows/security.yml?query=branch%3Amaster
+[images-badge]: https://github.com/devontaps/agent-airlock/actions/workflows/image-scans.yml/badge.svg?branch=master
+[images-link]: https://github.com/devontaps/agent-airlock/actions/workflows/image-scans.yml?query=branch%3Amaster
+[license-badge]: https://img.shields.io/badge/License-Apache_2.0-blue.svg
+[license-link]: LICENSE
+
 agent-airlock runs the omp coding agent (`@oh-my-pi/pi-coding-agent`) inside a locked-down
 [Podman](https://podman.io/) container. The agent sees only your project folder, holds no credentials, has no route to
 the internet, and keeps its sessions in memory. It reaches a model, websites and telemetry only through
