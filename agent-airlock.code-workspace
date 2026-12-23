@@ -8,6 +8,9 @@
       "path": ".vscode"
     },
     {
+      "path": ".github"
+    },
+    {
       "path": "docs"
     },
     {
