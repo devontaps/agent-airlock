@@ -1,0 +1,52 @@
+# collector-updates.yml: a weekly reminder when our OpenTelemetry collector has newer parts.
+#
+# In plain words: once a week this runs scripts/check-collector-updates.sh, which compares the
+# versions in otel-collector/builder-config.yaml (and the builder in the Containerfile) with the
+# newest releases on GitHub. If anything is behind, it opens one issue, or updates that issue if
+# it is already open. If everything is current, it closes that issue, if one is open. It never
+# changes any file.
+#
+# Why a reminder and not an automatic update: the versions must move together (the builder
+# config says so), the stable parts get renamed versions (v0.x becomes v1.x), and a person
+# has to build the image and run the smoke test before the change is safe.
+name: collector-updates
+
+on:
+  schedule:
+    - cron: "43 6 * * 1"
+  workflow_dispatch:
+
+# Why: the job reads the repository and writes only one thing, the reminder issue.
+permissions:
+  contents: read
+  issues: write
+
+# Why: a manual run at the same time as the weekly run must not open two issues.
+concurrency: collector-updates
+
+jobs:
+  check:
+    name: Check for newer collector parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Why `shell: bash`: only an explicit bash gets "pipefail", so a failing script is not hidden by
+      # "| tee", and a broken check turns the run red instead of looking like "all up to date".
+      - name: Compare pinned versions with the newest releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-collector-updates.sh | tee collector-report.txt
+
+      # Why one issue with a fixed title: a weekly run must not pile up copies. The script opens the
+      # issue, rewrites it when it is already open, and closes it when everything is current.
+      - name: Open, update or close the reminder issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/update-reminder-issue.sh "Collector upgrade available" collector-report.txt
