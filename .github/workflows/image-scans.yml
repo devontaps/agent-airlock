@@ -23,6 +23,7 @@ on:
   pull_request:
     paths:
       - Containerfile
+      - .containerignore
       - entrypoint.sh
       - package.json
       - bun.lock
@@ -41,6 +42,7 @@ on:
     branches: [master]
     paths:
       - Containerfile
+      - .containerignore
       - entrypoint.sh
       - package.json
       - bun.lock

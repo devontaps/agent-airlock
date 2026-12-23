@@ -79,6 +79,8 @@ jobs:
           scan-ref: .
           scanners: vuln,misconfig
           severity: HIGH,CRITICAL
+          # Why: Trivy does not read .grype.yaml, so accepted findings are listed in this file too.
+          trivyignores: .trivyignore.yaml
           ignore-unfixed: true
           exit-code: "1"
           format: table

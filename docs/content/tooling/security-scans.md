@@ -34,12 +34,15 @@ Every action is pinned by its full commit SHA, and the token can only read the r
 
 ### Accepted findings
 
-`.grype.yaml` lists findings that were looked at and accepted. Each entry has a reason and a date to look at it again.
+Two files list findings that were looked at and accepted, each with a reason and a date to look at it again:
+`.grype.yaml` for Grype and `.trivyignore.yaml` for Trivy. Trivy does not read `.grype.yaml`, so the same finding is
+in both. Keep them in step: change one, change the other.
 Today there is one: `zod` 3.25.76 (`GHSA-mrhx-c7xc-m3w5`), which comes in through `puppeteer-core` and
 `chromium-bidi`. Only zod 4.6.6 has the fix, and `chromium-bidi` asks for zod 3.x.
 
-An accepted finding does not fail the run, but it still shows up in the report marked `(suppressed)`, so it is not
-forgotten. On your computer, the same view is:
+An accepted finding does not fail the run. Grype still shows it in the report marked `(suppressed)`, so it is not
+forgotten. Trivy hides an ignored finding from its table report, so the Grype report is where it stays visible.
+On your computer, the Grype view is:
 
 ```sh
 grype dir:. --only-fixed --show-suppressed
@@ -107,7 +110,8 @@ same commit. Then rebuild both images, and run the smoke test.
 ```sh
 syft dir:. -o spdx-json="${TMPDIR:-/tmp}/sbom.spdx.json"   # list the packages (kept out of the repository)
 grype dir:. --only-fixed --show-suppressed                  # known vulnerabilities, accepted ones marked
-trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --ignore-unfixed .
+trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --ignore-unfixed \
+  --ignorefile .trivyignore.yaml .
 trivy fs --scanners secret .
 ```
 

@@ -36,10 +36,16 @@ fi
 # Step 1: find the open issue with exactly this title, if there is one.
 # Why no search: GitHub's search can lag behind a new issue by minutes, so a second run right
 # after the first could miss it and open a copy. A plain list of open issues has no such delay.
+# Why the issues API with --paginate: it reads every page of open issues, so a busy repo cannot
+# push our issue past the first page. This API also returns pull requests, so those are skipped.
 # Why TITLE as an environment variable: the filter then reads the title as plain text, so a
 # quote or backslash in the title cannot break it.
-open_number="$(TITLE="$title" gh issue list --state open --limit 200 --json number,title \
-  --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')"
+# Why sed -n 1p: --paginate runs the filter once per page, so there can be more than one line.
+# (sed reads everything, unlike head, so gh is never cut off early under pipefail.)
+# {owner}/{repo} comes from GH_REPO or from the git remote of the checked-out folder, so run this
+# inside a checkout or set GH_REPO.
+open_number="$(TITLE="$title" gh api --paginate "repos/{owner}/{repo}/issues?state=open&per_page=100" \
+  --jq '.[] | select(.pull_request == null and .title == env.TITLE) | .number' | sed -n 1p)"
 
 # Step 2: nothing is behind, so close the issue if it is open, and stop.
 # Why the status check: grep answers 0 (found), 1 (not found) or 2 (could not read). Only 1
