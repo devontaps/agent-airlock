@@ -26,6 +26,9 @@ not say.
 | `egress/`, `otel-collector/` | Egress proxy settings (tinyproxy) and the custom OpenTelemetry collector build. |
 | `kube/` | Kubernetes YAML for every piece. |
 | `scripts/` | `setup.sh`, `omp.sh`, `agent-flags.sh`, `smoke-test.sh`, and `images.txt` (the image list). |
+| `scripts/images-matrix.sh`, `scripts/build-image-archive.sh`, `scripts/report-to-summary.sh` | Helpers for `image-scans.yml`: image list as JSON, build and save one image, copy reports into the run summary. |
+| `scripts/check-collector-updates.sh`, `scripts/update-reminder-issue.sh` | Compare the collector's pinned versions with the newest releases; open, update or close the reminder issue. |
+| `.github/workflows/` | `security.yml` (daily file scans; accepted findings in `.grype.yaml`), `image-scans.yml` (builds and scans the images) and `collector-updates.yml` (weekly reminder). |
 | `scripts/docs-*.sh` | `docs-open.sh` opens the docs site; `docs-mermaid.sh` installs the docs' Mermaid script. |
 | `docs/` | The Zensical docs site, with its own `Containerfile` and `compose.yaml`. |
 | `scripts/platform/` | `platform.sh` picks `linux.sh` or `macos.sh` by `uname -s`. Linux and WSL2 share `linux.sh`. |

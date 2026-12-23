@@ -34,6 +34,7 @@ nav = [
     { "Kubernetes" = "tooling/kubernetes.md" },
     { "Smoke test" = "tooling/smoke-test.md" },
     { "Spell check" = "tooling/spell-check.md" },
+    { "Security scans" = "tooling/security-scans.md" },
   ] },
 ]
 

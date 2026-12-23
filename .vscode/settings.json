@@ -5,6 +5,7 @@
   "files.exclude": {
     "**/.git": true,
     "**/.vscode": true,
+    "**/.github": true,
     "**/docs": true,
     "egress": true,
     "examples": true,

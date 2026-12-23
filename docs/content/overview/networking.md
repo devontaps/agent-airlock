@@ -38,6 +38,11 @@ flowchart LR
 A thin arrow stays on the private street. A thick arrow leaves through the proxy's second network, and only the two
 proxies can do that.
 
+With `--host-ollama`, a model server on your computer (Ollama, or LM Studio with `--host-port`) is used instead of
+the `omp-ollama` container. It is on neither network: the model-proxy reaches it as `host.containers.internal`, and
+it is still the only piece that can. See
+[Running omp](../guides/running-omp.md#use-a-model-server-on-your-mac-instead).
+
 ## Who is on which network
 
 | Piece | `omp-internal` | `omp-outside` |

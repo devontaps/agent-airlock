@@ -1,0 +1,202 @@
+# image-scans.yml: version 0.1 of the scans of the BUILT images.
+#
+# In plain words: security.yml checks the files in the repository. This workflow builds every
+# image the project makes, then checks what is really inside each one: the operating system
+# packages and the programs. The images are the five in scripts/images.txt plus the docs image.
+#
+# For each image:
+#   - Syft lists the packages (the SBOM, a parts list).
+#   - Grype and Trivy check it for known vulnerabilities.
+#
+# What fails the run: a CRITICAL vulnerability that has a fix. High findings are only reported
+# in the run summary, because most of them are packages in the base images that need the pinned
+# base image to be bumped, and a failing run every day would teach people to ignore it.
+#
+# When it runs: daily, by hand, and on pull requests or pushes to master that change something
+# an image is built from. Building six images takes a while, so other changes skip it.
+#
+# Not in version 0.1: scanning the third-party images (Ollama and so on), uploading to the
+# GitHub Security tab, signing, and an automatic base image updater.
+name: image-scans
+
+on:
+  pull_request:
+    paths:
+      - Containerfile
+      - .containerignore
+      - entrypoint.sh
+      - package.json
+      - bun.lock
+      - egress/**
+      - examples/**
+      - model-proxy/**
+      - otel-collector/**
+      - docs/**
+      - scripts/images.txt
+      - scripts/images-matrix.sh
+      - scripts/build-image-archive.sh
+      - scripts/report-to-summary.sh
+      - .grype.yaml
+      - .github/workflows/image-scans.yml
+  push:
+    branches: [master]
+    paths:
+      - Containerfile
+      - .containerignore
+      - entrypoint.sh
+      - package.json
+      - bun.lock
+      - egress/**
+      - examples/**
+      - model-proxy/**
+      - otel-collector/**
+      - docs/**
+      - scripts/images.txt
+      - scripts/images-matrix.sh
+      - scripts/build-image-archive.sh
+      - scripts/report-to-summary.sh
+      - .grype.yaml
+      - .github/workflows/image-scans.yml
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+
+# Why: the scans only read what the build made, so the token gets read access and nothing else.
+permissions:
+  contents: read
+
+# Why: a newer run on the same branch makes the older one pointless.
+concurrency:
+  group: image-scans-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Step 1: turn scripts/images.txt into the list of images, so this file has no copy of it.
+  list:
+    name: List the images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make the list
+        id: matrix
+        shell: bash
+        run: echo "matrix=$(bash scripts/images-matrix.sh)" >> "$GITHUB_OUTPUT"
+
+  # Step 2: build and scan each image, one job per image, all at the same time.
+  scan:
+    name: Scan ${{ matrix.name }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # Why: one image failing must not stop the others from being scanned.
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.list.outputs.matrix) }}
+    steps:
+      - name: Get the code
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Why: the runner's temp folder is not known at job level, so the file name is set here.
+      - name: Choose the file name for the saved image
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+        run: echo "ARCHIVE=$RUNNER_TEMP/$NAME.tar" >> "$GITHUB_ENV"
+
+      - name: Build the image and save it as a file
+        id: build
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          FOLDER: ${{ matrix.folder }}
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/build-image-archive.sh "$IMAGE" "$FOLDER" "$TARGET" "$ARCHIVE"
+
+      # Step 3: Syft lists what is inside the image.
+      - name: Syft, list the packages
+        id: syft
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: docker-archive:${{ env.ARCHIVE }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/${{ matrix.name }}.spdx.json
+          upload-artifact: false
+
+      # Step 4: Grype. Why one step: the cutoff only decides when the run fails. The table always
+      # lists every finding that has a fix, at any severity, so it is also the report of High
+      # findings. Accepted findings come from .grype.yaml.
+      # Why `!cancelled()` on the scans: one failing scan must not hide the results of the next.
+      - name: Grype, fail on critical findings that have a fix (report lists all fixed findings)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: docker-archive:${{ env.ARCHIVE }}
+          config: .grype.yaml
+          severity-cutoff: critical
+          only-fixed: true
+          fail-build: true
+          output-format: table
+          output-file: grype-${{ matrix.name }}.txt
+
+      # Step 5: Trivy, two ways: the check that can fail the run, and a report of High findings.
+      # Trivy does not read .grype.yaml, so it still lists the accepted zod finding.
+      - name: Trivy, fail on critical findings that have a fix
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: ${{ env.ARCHIVE }}
+          scanners: vuln
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          output: trivy-critical-${{ matrix.name }}.txt
+
+      - name: Trivy, report high findings (never fails)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          input: ${{ env.ARCHIVE }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          output: trivy-high-${{ matrix.name }}.txt
+
+      # Why: scanners that write to a file print nothing in the log, so show the findings in the
+      # run summary too.
+      - name: Show the findings in the run summary
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+        run: >-
+          bash scripts/report-to-summary.sh "$NAME"
+          "grype-$NAME.txt" "trivy-critical-$NAME.txt" "trivy-high-$NAME.txt"
+
+      # Why: keep the reports even when a scan fails, so you can read what it found.
+      - name: Keep the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-reports-${{ matrix.name }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.name }}.spdx.json
+            grype-${{ matrix.name }}.txt
+            trivy-critical-${{ matrix.name }}.txt
+            trivy-high-${{ matrix.name }}.txt
+          if-no-files-found: ignore
+          retention-days: 30

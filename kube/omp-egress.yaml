@@ -50,6 +50,11 @@ spec:
       labels:
         app.kubernetes.io/name: omp-egress
     spec:
+      # Why: settings for the whole pod. They repeat the container's own user setting,
+      # so no container in this pod can start as root even if one is added later.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
       # containers: the list of containers in the pod.
       containers:
         # Why: exactly one container per pod, so nothing shares the proxy's network.
