@@ -50,4 +50,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: make -C otel-collector update-issue
+        run: make --silent -C otel-collector update-issue
