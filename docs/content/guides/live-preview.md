@@ -20,6 +20,8 @@ Mermaid from `unpkg.com` (offline, diagrams show as plain text).
 
 From the repository root:
 
+`make docs-preview` runs the command below, and `make docs-mermaid` the script above.
+
 ```sh
 podman run --rm -it --name agent-airlock-docs-preview \
   --network podman \

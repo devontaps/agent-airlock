@@ -42,7 +42,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-collector-updates.sh | tee collector-report.txt
+        run: make --silent -C otel-collector check-updates | tee collector-report.txt
 
       # Why one issue with a fixed title: a weekly run must not pile up copies. The script opens the
       # issue, rewrites it when it is already open, and closes it when everything is current.
@@ -50,4 +50,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/update-reminder-issue.sh "Collector upgrade available" collector-report.txt
+        run: make -C otel-collector update-issue

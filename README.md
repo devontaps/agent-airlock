@@ -55,6 +55,15 @@ The docs themselves explain the setup in detail: how to view them and preview ch
 Caddy containers work, and how Podman runs them. Start with the steps below, then read them at
 <http://localhost:8080>.
 
+## Shortcuts with make
+
+Run `make` in the repository root to list short names for the common commands, such as `make setup`, `make smoke` and
+`make docs-view`. Each folder keeps its own targets in its own `Makefile`, and the root forwards
+`make <prefix>-<target>` to them: the prefixes are `docs`, `proxy` (for `model-proxy/`), `otel` (for
+`otel-collector/`) and `tests`. Each target only runs a script or a Podman command, so `make` is optional.
+macOS has it with Apple's command line tools
+(`xcode-select --install`); on Ubuntu, including WSL2, install it with `sudo apt install make`.
+
 ### Viewing the docs locally
 
 From the repository root:

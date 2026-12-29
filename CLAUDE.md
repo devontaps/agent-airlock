@@ -25,6 +25,7 @@ not say.
 | `model-proxy/` | The model-proxy (Go, with tests). |
 | `egress/`, `otel-collector/` | Egress proxy settings (tinyproxy) and the custom OpenTelemetry collector build. |
 | `kube/` | Kubernetes YAML for every piece. |
+| `Makefile` (root, `docs/`, `model-proxy/`, `otel-collector/`, `tests/`) | Each holds its folder's commands; the root forwards `make docs-*`, `proxy-*` (`model-proxy/`), `otel-*` (`otel-collector/`) and `tests-*`. `colors.mk` colors the help lists. CI uses some. |
 | `scripts/` | `setup.sh`, `omp.sh`, `agent-flags.sh`, `smoke-test.sh`, and `images.txt` (the image list). |
 | `scripts/images-matrix.sh`, `scripts/build-image-archive.sh`, `scripts/report-to-summary.sh` | Helpers for `image-scans.yml`: image list as JSON, build and save one image, copy reports into the run summary. |
 | `scripts/check-collector-updates.sh`, `scripts/update-reminder-issue.sh` | Compare the collector's pinned versions with the newest releases; open, update or close the reminder issue. |

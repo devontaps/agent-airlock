@@ -14,6 +14,8 @@ bash scripts/smoke-test.sh --list               # print the check names and stop
 bash scripts/smoke-test.sh check_name ...       # run only the named checks
 ```
 
+`make smoke` and `make smoke-list` are shortcuts; pass options with `make smoke ARGS="--no-setup"`.
+
 It needs a model server: follow [Running omp](../guides/running-omp.md) first. A full run takes several minutes.
 The exit code is `0` only if no check failed, and a summary line at the end counts passes, failures and skips.
 

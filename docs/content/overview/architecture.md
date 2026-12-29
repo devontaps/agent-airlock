@@ -118,6 +118,7 @@ Both use the same safety settings. The smoke test checks that the two never disa
 | `kube/` | The Kubernetes YAML for every piece. |
 | `scripts/` | `setup.sh`, `omp.sh`, the [smoke test](../tooling/smoke-test.md) and the collector update check. |
 | `scripts/platform/` | Small per-system adapters (Linux and WSL2, macOS) for the few things that differ between systems. |
+| `Makefile` | Short names for project-wide commands. `docs/`, `model-proxy/`, `otel-collector/` and `tests/` have their own, reached from the root as `make <prefix>-<target>` (`docs`, `proxy`, `otel`, `tests`). `colors.mk` colors their help. |
 | `examples/` | Starter settings for omp, and a sample project for the hello job. |
 | `docs/` | These pages. |
 | `.github/workflows/` | The [security scans](../tooling/security-scans.md), the image scans and the weekly collector update check. |

@@ -38,6 +38,8 @@ The last argument, `docs`, is the build context: the folder whose files `COPY` c
 
 `podman-compose` reads the same compose files as `docker compose`. Commands for `docs/compose.yaml`:
 
+The targets in `docs/Makefile` wrap these (`make` lists them as `docs-*`).
+
 | Command | What it does |
 |---|---|
 | `podman-compose -f docs/compose.yaml up --build` | Build the image and start the container. |

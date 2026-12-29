@@ -61,6 +61,8 @@ operating system packages and the programs. It covers the five images in `script
   of its own.
 - Each image gets its own job, all at the same time. A failing image does not stop the others.
 - `scripts/build-image-archive.sh` builds the image with Podman, the way `setup.sh` does, and saves it as a file.
+- The workflow calls these scripts through `make` targets, so `make images-matrix` shows you the same list.
+  The collector reminder uses `otel-collector/Makefile`.
 - Syft lists the packages. Grype and Trivy check them.
 - A **Critical** vulnerability that has a fix fails the run. **High** findings are only listed in the run summary,
   because each build already upgrades the base image's packages, so what is left

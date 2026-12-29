@@ -38,6 +38,10 @@ What the command does:
     The temporary folder `$W` stays behind after the command. Delete it yourself if you want it gone. The command was
     run on macOS; on Linux it is not yet verified.
 
+!!! tip
+    With `make` installed, `make docs-view` builds, starts and opens the site, `make docs-stop` removes it and
+    `make docs-build` checks that it builds. The commands below are what those targets run.
+
 ## Start
 
 ```sh

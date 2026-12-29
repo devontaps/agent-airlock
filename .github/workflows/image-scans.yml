@@ -25,6 +25,8 @@ on:
     paths:
       - Containerfile
       - .containerignore
+      - Makefile
+      - colors.mk
       - entrypoint.sh
       - package.json
       - bun.lock
@@ -44,6 +46,8 @@ on:
     paths:
       - Containerfile
       - .containerignore
+      - Makefile
+      - colors.mk
       - entrypoint.sh
       - package.json
       - bun.lock
@@ -88,7 +92,7 @@ jobs:
       - name: Make the list
         id: matrix
         shell: bash
-        run: echo "matrix=$(bash scripts/images-matrix.sh)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(make --silent images-matrix)" >> "$GITHUB_OUTPUT"
 
   # Step 2: build and scan each image, one job per image, all at the same time.
   scan:
@@ -121,7 +125,7 @@ jobs:
           IMAGE: ${{ matrix.image }}
           FOLDER: ${{ matrix.folder }}
           TARGET: ${{ matrix.target }}
-        run: bash scripts/build-image-archive.sh "$IMAGE" "$FOLDER" "$TARGET" "$ARCHIVE"
+        run: make image-archive
 
       # Step 3: Syft lists what is inside the image.
       - name: Syft, list the packages
@@ -184,9 +188,7 @@ jobs:
         shell: bash
         env:
           NAME: ${{ matrix.name }}
-        run: >-
-          bash scripts/report-to-summary.sh "$NAME"
-          "grype-$NAME.txt" "trivy-critical-$NAME.txt" "trivy-high-$NAME.txt"
+        run: make report-summary
 
       # Why: keep the reports even when a scan fails, so you can read what it found.
       - name: Keep the reports

@@ -65,6 +65,8 @@ From the repository root:
 bash scripts/setup.sh
 ```
 
+`make setup` does the same, and `make` lists the other shortcuts.
+
 The script explains each of its six steps as it goes:
 
 1. checks that Podman is installed;
