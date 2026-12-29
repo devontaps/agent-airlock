@@ -22,6 +22,9 @@
 #                                model-proxy/qwen2.5:7b (default: model-proxy/qwen2.5:3b)
 #   AGENT_AIRLOCK_IMAGE          the image to run (default: localhost/agent-airlock;
 #                                a name with "browser" in it gets more shared memory)
+#   AGENT_AIRLOCK_ALLOW_COMMITS  "yes" lets the agent commit, by making .git
+#                                writable apart from hooks and config. This is less
+#                                safe: see the .git step below (default: no)
 #
 # Your own starter settings: put config.yml, models.yml and so on in
 #   ${XDG_CONFIG_HOME:-$HOME/.config}/agent-airlock/omp-defaults
@@ -107,6 +110,14 @@ if [[ "$current_folder" == *:* ]]; then
   exit 1
 fi
 
+# Why: omp.sh mounts .git read-only (see the .git step below). If .git were a
+# link, Podman would mount whatever it points to, anywhere on your machine, and
+# the agent could read it.
+if [ -L "$current_folder/.git" ]; then
+  say "refusing to run in $current_folder, because its .git is a link, and mounting it would show the agent whatever it points to. Replace the link with a real .git folder, or run omp.sh from another folder."
+  exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # Step 3: has setup.sh run?
 # ---------------------------------------------------------------------------
@@ -155,6 +166,13 @@ fi
 state_volume="${AGENT_AIRLOCK_STATE_VOLUME:-omp-state}"
 if ! [[ "$state_volume" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
   say "AGENT_AIRLOCK_STATE_VOLUME is \"$state_volume\", which is not a volume name. Use letters, digits, '_', '.' or '-' (starting with a letter or digit), for example omp-state."
+  exit 1
+fi
+
+# Why: a typo such as "ye" must not quietly leave you in the other mode.
+allow_commits="${AGENT_AIRLOCK_ALLOW_COMMITS:-no}"
+if [ "$allow_commits" != yes ] && [ "$allow_commits" != no ]; then
+  say "AGENT_AIRLOCK_ALLOW_COMMITS is \"$allow_commits\", which is not a choice. Use yes or no, or leave it unset (no)."
   exit 1
 fi
 
@@ -241,18 +259,97 @@ if [ -d "$defaults_folder" ]; then
   args+=(--volume="$defaults_folder:/etc/omp/defaults:ro,Z")
 fi
 
-# Why: git runs the programs in .git/hooks on YOUR machine, and .git/config can
-# name programs too. Mounting both read-only over their place in /workspace stops
-# the agent from planting code that runs when you next use git. Only when .git is
-# a folder (in a worktree or submodule it is a small file) and each one exists,
-# because Podman cannot mount a path that is not there.
-if [ -d "$current_folder/.git" ]; then
-  if [ -e "$current_folder/.git/hooks" ]; then
-    args+=(--volume="$current_folder/.git/hooks:/workspace/.git/hooks:ro,Z")
+# Why: git runs programs on YOUR machine that .git can name: hooks, settings in
+# .git/config, and others reached through files such as .git/commondir. So all of
+# .git is mounted read-only over its place in /workspace, and the agent cannot
+# commit. With AGENT_AIRLOCK_ALLOW_COMMITS=yes only hooks and config are
+# read-only (each only if it exists, because Podman cannot mount a path that is
+# not there), which stops a direct change but not a determined agent.
+# In a worktree or submodule .git is a small file that says where the real git
+# folder is. It is always read-only, so it cannot be pointed somewhere else.
+# What this does NOT cover: a folder with no .git, repositories and submodules in
+# subfolders, and hooks kept in normal project folders (core.hooksPath). See
+# "Git and commits" in docs/content/guides/running-omp.md.
+# The real Git folder can also be inside the project (for example ".git" holding
+# "gitdir: ./.bare"), so it is protected the same way. Layouts that cannot be
+# protected are refused.
+
+# Why: stop, with the reason why this .git layout cannot be locked.
+refuse_git_layout() {
+  say "refusing to run in $current_folder, because its Git folder cannot be protected: $1"
+  exit 1
+}
+
+# Why: lock one Git folder. "$1" is its path inside the project, such as ".git".
+protect_git_folder() {
+  local inside="$1" part common_folder
+  if [[ "$inside" == *:* ]]; then
+    say "refusing to run, because the Git folder $inside has a colon (:) in its path, which Podman cannot mount. Rename it, then try again."
+    exit 1
   fi
-  if [ -e "$current_folder/.git/config" ]; then
-    args+=(--volume="$current_folder/.git/config:/workspace/.git/config:ro,Z")
+  # Why: a "commondir" file says hooks and config are in another folder. That is
+  # fine outside the project or inside this one; elsewhere in the project they
+  # would stay writable. An agent allowed to commit can leave such a file behind.
+  if [ -f "$current_folder/$inside/commondir" ]; then
+    common_folder="$(cd "$current_folder/$inside" && cd -P -- "$(head -n 1 commondir)" 2>/dev/null && pwd -P || true)"
+    case "$common_folder" in
+      "$current_folder/$inside" | "$current_folder/$inside"/*) ;;
+      "" | "$current_folder" | "$current_folder"/*) refuse_git_layout "$inside shares a Git folder inside the project (commondir)." ;;
+    esac
   fi
+  # Why: a linked hooks or config is refused. With all of .git read-only its
+  # target would still be writable; with commits allowed, Podman would follow the
+  # link and show the agent whatever it points to.
+  for part in hooks config; do
+    if [ -L "$current_folder/$inside/$part" ]; then
+      refuse_git_layout "$inside/$part is a link. Replace it with a real file or folder."
+    fi
+  done
+  if [ "$allow_commits" = no ]; then
+    args+=(--volume="$current_folder/$inside:/workspace/$inside:ro,Z")
+    return 0
+  fi
+  for part in hooks config; do
+    if [ -e "$current_folder/$inside/$part" ]; then
+      args+=(--volume="$current_folder/$inside/$part:/workspace/$inside/$part:ro,Z")
+    fi
+  done
+}
+
+if [ -f "$current_folder/.git" ]; then
+  args+=(--volume="$current_folder/.git:/workspace/.git:ro,Z")
+  # Why: the file says "gitdir: <folder>". The path may be relative to the project.
+  named_folder="$(sed -n '1s/^gitdir: //p' "$current_folder/.git")"
+  git_folder=""
+  if [ -n "$named_folder" ]; then
+    # Why: "cd -P" resolves links and "..". A folder that is not there gives nothing.
+    git_folder="$(cd "$current_folder" && cd -P -- "$named_folder" 2>/dev/null && pwd -P || true)"
+    # Why: a folder that is not there yet could be made by the agent, with its own
+    # hooks. Only a full path outside the project is certainly out of its reach.
+    if [ -z "$git_folder" ]; then
+      case "$named_folder" in
+        "$current_folder" | "$current_folder"/*) refuse_git_layout ".git names $named_folder, which is not there." ;;
+        /*) ;;
+        *) refuse_git_layout ".git names $named_folder, which is not there." ;;
+      esac
+    fi
+  fi
+  if [ "$git_folder" = "$current_folder" ]; then
+    refuse_git_layout ".git says the project folder itself is the Git folder."
+  fi
+  case "$git_folder" in
+    "$current_folder"/*)
+      inside="${git_folder#"$current_folder"/}"
+      # Why: only the folder that is mounted cannot be renamed. A folder above it
+      # could be, and the agent could then build a new Git folder in its place.
+      if [[ "$inside" == */* ]]; then
+        refuse_git_layout ".git names $inside, which is more than one folder deep."
+      fi
+      protect_git_folder "$inside"
+      ;;
+  esac
+elif [ -d "$current_folder/.git" ]; then
+  protect_git_folder .git
 fi
 
 # Why: only these variables come from your shell: how your terminal draws

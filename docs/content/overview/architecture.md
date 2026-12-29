@@ -95,7 +95,7 @@ There is not one lock but many, so if one fails the others still hold.
 | **Read-only program** | The agent changing its own tools. | The container's files are read-only. Only the project folder and a few scratch folders are writable. |
 | **No extra powers** | Special Linux abilities. | All Linux "capabilities" are dropped, and the agent can't gain more rights than it started with. |
 | **Memory-only sessions** | Your prompts and code being left on disk. | Sessions live in a memory-backed folder (default 1 GB). When the container stops, they vanish. omp refuses to start if that folder is not in memory. |
-| **Protected Git hooks** | A planted hook that runs on your machine later. | `.git/hooks` and `.git/config` in your project are mounted read-only. |
+| **Protected Git folder** | A planted hook or Git setting that runs on your machine later. | `scripts/omp.sh` mounts your project's `.git` read-only, so the agent can't commit unless you allow it. It has [limits](../guides/running-omp.md#git-and-commits). |
 | **Telemetry allowlist** | Content leaking through reports. | The collector drops every field that is not on its list. |
 
 ## Two ways to start it

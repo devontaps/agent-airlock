@@ -48,7 +48,7 @@ not say.
 - **`OLLAMA_CONTEXT_LENGTH=16384` is required.** With the default (4096) omp's first message is cut off and the job
   fails. `OLLAMA_KEEP_ALIVE=30m` avoids slow reloads on a CPU.
 
-## Status (2026-12-22)
+## Status (2026-12-29)
 
 <IMPORTANT>
 This is a snapshot. Check it against `git log`, the docs and a fresh smoke-test run before you rely on it, and update
@@ -70,10 +70,28 @@ it when you change something it states.
   `tests/entrypoint-test.sh` (the smoke test never runs it): 9 passed, 0 failed, run the same day.
 - **Linux** (NixOS 26.05, rootless Podman 5.8.8): all 42 checks passed, but over two runs (41 passed and 1 failed on a
   typo in a scratch file, then the spelling check on its own). Hello job 147 to 188 s.
+- **Linux, 2026-12-29** (same machine, now Podman 6.2.1, all five images rebuilt with `--no-cache` from `7e65a7a`):
+  the full run gave 41 passed, 1 failed, 0 skipped, two times. The failure was
+  `check_job_sessions_never_reach_disk`: Podman keeps a memory-backed job volume only while a container uses it, so
+  the check searched emptied folders. The check now holds those volumes mounted until searched. It passed when run by
+  itself and failed with the holder switched off.
+  Later the same day, with that fix and the Git protection below, one full run passed: 42 passed, 0 failed, 0 skipped
+  (on `7e65a7a` plus uncommitted changes; images not rebuilt again).
+  `tests/entrypoint-test.sh`: 9 passed, 0 failed, run the same day. The Go tests need `CGO_ENABLED=0` here (no `gcc`).
+- **Git protection (changed 2026-12-29).** `scripts/omp.sh` now mounts all of `.git` read-only (a worktree's `.git`
+  file always), refuses a `.git` that is a link, and `AGENT_AIRLOCK_ALLOW_COMMITS=yes` goes back to locking only
+  `hooks` and `config`. Before this, programs planted from inside the container ran on the host through
+  `.git/commondir`, renaming `.git`, a missing `hooks` folder, submodule hooks, and a worktree's `.git` file.
+  A Git folder directly inside the project that `.git` points to is locked too. Linked `hooks` or `config`, deeper or
+  missing Git folders, and a `commondir` that shares another folder in the project are refused.
+  `check_git_hooks_are_protected` covers these (it failed before the change and passed after).
+- **Still open, security:** a folder with no `.git`, new or existing repos and submodules in subfolders, bare-style
+  folders, and tracked `core.hooksPath` folders stay writable, so programs in them can run on the host. So can the
+  opt-in mode. See `running-omp.md`, "Git and commits".
 - **WSL2: never run.** It will be tested at the first install on a Windows machine. Keep the docs saying "not run"
   until then.
-- Still open: check what the Linux run left behind (`omp-*` pods and volumes it disturbed, an odd "Exited 292 years
-  ago" proxy container). A literal 42/42 in one Linux run is also still open.
+- Still open: check what the first Linux run left in the `omp-*` volumes (on 2026-12-29 no `omp-*` pod or the odd
+  "Exited 292 years ago" proxy container was found before setup).
 
 ## Model performance (`qwen2.5:3b`, CPU only, single runs on a 4-CPU Mac VM)
 

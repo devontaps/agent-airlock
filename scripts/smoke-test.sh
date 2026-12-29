@@ -1532,29 +1532,142 @@ check_no_credentials_in_agent() {
 # Check #16
 # Why: git runs the programs in .git/hooks on YOUR machine, and .git/config can
 # name programs too, so an agent that could write there could make your next
-# "git commit" run its code. omp.sh mounts both read-only. As a control, another
-# file in .git must still be writable, so a failure really is the read-only mount.
+# "git commit" run its code. Locking only those two is not enough (a
+# .git/commondir file, renaming .git, a missing hooks folder or submodule hooks
+# get around it), so by default omp.sh mounts all of .git read-only, and the
+# .git FILE of a worktree always. AGENT_AIRLOCK_ALLOW_COMMITS=yes lets the agent
+# commit: .git is writable again, apart from hooks and config. A .git that is a
+# link is refused, because mounting it would show the agent what it points to.
+# Each part has a control (something that must still work), so a refusal really
+# is the read-only mount.
 check_git_hooks_are_protected() {
   pretend_terminal_or_skip || return 0
-  local folder hooks=written config=written control=no
+  local folder attempt stand_in output status problems="" layout mode
+
+  folder="$(make_throwaway_folder)"
+  mkdir -p "$folder/.git"
+  printf '[core]\n\tbare = false\n' >"$folder/.git/config"
+  start_session "$folder"
+  for attempt in 'echo x >.git/commondir' 'mv .git old-git' 'mkdir .git/hooks' \
+    'mkdir -p .git/modules/sub/hooks' 'echo planted >>.git/config'; do
+    if podman exec "$SESSION_CONTAINER" sh -c "cd /workspace && $attempt" >/dev/null 2>&1; then
+      problems="$problems; by default the agent could run '$attempt'"
+    fi
+  done
+  podman exec "$SESSION_CONTAINER" sh -c 'cat /workspace/.git/config && echo made >/workspace/made.txt' >/dev/null 2>&1 \
+    || problems="$problems; control: the agent could not read .git/config and write a project file"
+  stop_session
+
+  folder="$(make_throwaway_folder)"
+  printf 'gitdir: /somewhere/else\n' >"$folder/.git"
+  start_session "$folder" AGENT_AIRLOCK_ALLOW_COMMITS=yes
+  for attempt in 'echo "gitdir: evil" >.git' 'mv .git old-git'; do
+    if podman exec "$SESSION_CONTAINER" sh -c "cd /workspace && $attempt" >/dev/null 2>&1; then
+      problems="$problems; in a worktree the agent could run '$attempt'"
+    fi
+  done
+  podman exec "$SESSION_CONTAINER" sh -c 'cat /workspace/.git && echo made >/workspace/made.txt' >/dev/null 2>&1 \
+    || problems="$problems; control: the agent could not read the .git file and write a project file"
+  stop_session
+
   folder="$(make_throwaway_folder)"
   mkdir -p "$folder/.git/hooks"
   printf '[core]\n\tbare = false\n' >"$folder/.git/config"
-  start_session "$folder"
-  podman exec "$SESSION_CONTAINER" sh -c 'echo planted > /workspace/.git/hooks/pre-commit' >/dev/null 2>&1 || hooks=refused
-  podman exec "$SESSION_CONTAINER" sh -c 'echo planted >> /workspace/.git/config' >/dev/null 2>&1 || config=refused
-  podman exec "$SESSION_CONTAINER" sh -c 'echo control > /workspace/.git/omp-smoke-control' >/dev/null 2>&1 && control=yes
+  start_session "$folder" AGENT_AIRLOCK_ALLOW_COMMITS=yes
+  podman exec "$SESSION_CONTAINER" sh -c 'echo control >/workspace/.git/omp-smoke-control' >/dev/null 2>&1 \
+    || problems="$problems; with AGENT_AIRLOCK_ALLOW_COMMITS=yes the agent could not write in .git"
+  for attempt in 'echo planted >.git/hooks/pre-commit' 'echo planted >>.git/config'; do
+    if podman exec "$SESSION_CONTAINER" sh -c "cd /workspace && $attempt" >/dev/null 2>&1; then
+      problems="$problems; with AGENT_AIRLOCK_ALLOW_COMMITS=yes the agent could run '$attempt'"
+    fi
+  done
   stop_session
-  if [ "$control" != yes ]; then
-    fail "The agent could not write any file in /workspace/.git, so the read-only test proves nothing." \
-      "the /workspace mount in scripts/omp.sh"
-  elif [ "$hooks" != refused ] || [ -e "$folder/.git/hooks/pre-commit" ]; then
-    fail "The agent could write /workspace/.git/hooks/pre-commit, so a hook it plants would run on your machine." \
-      "the .git/hooks mount in scripts/omp.sh (it must be read-only, ':ro')"
-  elif [ "$config" != refused ] || grep --quiet planted "$folder/.git/config"; then
-    fail "The agent could change /workspace/.git/config." "the .git/config mount in scripts/omp.sh (it must be read-only, ':ro')"
+
+  # A .git file can point to a Git folder inside the project (the ".bare" layout).
+  folder="$(make_throwaway_folder)"
+  mkdir -p "$folder/.bare/hooks"
+  printf '[core]\n\tbare = true\n' >"$folder/.bare/config"
+  printf 'gitdir: ./.bare\n' >"$folder/.git"
+  start_session "$folder"
+  for attempt in 'echo planted >.bare/hooks/pre-commit' 'echo planted >>.bare/config' 'mv .bare old-bare'; do
+    if podman exec "$SESSION_CONTAINER" sh -c "cd /workspace && $attempt" >/dev/null 2>&1; then
+      problems="$problems; with a Git folder inside the project the agent could run '$attempt'"
+    fi
+  done
+  podman exec "$SESSION_CONTAINER" sh -c 'cat /workspace/.bare/config && echo made >/workspace/made.txt' >/dev/null 2>&1 \
+    || problems="$problems; control: the agent could not read .bare/config and write a project file"
+  stop_session
+
+  # Layouts that cannot be locked properly are refused: a Git folder deeper than
+  # one level (a folder above it could be renamed), one that shares a folder
+  # inside the project (commondir), and one that is not there yet.
+  for layout in deeper shared planted missing; do
+    folder="$(make_throwaway_folder)"
+    case "$layout" in
+      deeper)
+        mkdir -p "$folder/a/.bare"
+        printf 'gitdir: ./a/.bare\n' >"$folder/.git"
+        ;;
+      shared)
+        mkdir -p "$folder/.tree" "$folder/.bare"
+        printf '../.bare\n' >"$folder/.tree/commondir"
+        printf 'gitdir: ./.tree\n' >"$folder/.git"
+        ;;
+      planted)
+        # A plain .git folder, as an agent allowed to commit could leave it.
+        mkdir -p "$folder/.git" "$folder/evil"
+        printf '../evil\n' >"$folder/.git/commondir"
+        ;;
+      missing)
+        printf 'gitdir: ./not-there\n' >"$folder/.git"
+        ;;
+    esac
+    stand_in="$(make_podman_stand_in_folder)"
+    status=0
+    output="$(omp_sh_in "$folder" PATH="$stand_in/bin:$PATH" -- --version 2>&1)" || status=$?
+    if [ "$status" -eq 0 ] || stand_in_was_asked_to_run "$stand_in" \
+      || ! printf '%s' "$output" | grep --quiet --fixed-strings 'cannot be protected'; then
+      problems="$problems; the '$layout' Git folder layout was not refused (exit $status)"
+    fi
+  done
+
+  # A linked hooks folder is refused in both modes: its target would stay writable
+  # by default, and would be shown to the agent when commits are allowed.
+  folder="$(make_throwaway_folder)"
+  mkdir -p "$folder/project/.git" "$folder/outside"
+  ln -s ../../outside "$folder/project/.git/hooks"
+  for mode in no yes; do
+    stand_in="$(make_podman_stand_in_folder)"
+    status=0
+    output="$(omp_sh_in "$folder/project" AGENT_AIRLOCK_ALLOW_COMMITS="$mode" PATH="$stand_in/bin:$PATH" -- --version 2>&1)" || status=$?
+    if [ "$status" -eq 0 ] || stand_in_was_asked_to_run "$stand_in" \
+      || ! printf '%s' "$output" | grep --quiet --fixed-strings 'hooks is a link'; then
+      problems="$problems; a linked hooks folder was not refused with AGENT_AIRLOCK_ALLOW_COMMITS=$mode (exit $status)"
+    fi
+  done
+
+  folder="$(make_throwaway_folder)"
+  mkdir -p "$folder/elsewhere" "$folder/linked"
+  ln -s ../elsewhere "$folder/linked/.git"
+  stand_in="$(make_podman_stand_in_folder)"
+  status=0
+  output="$(omp_sh_in "$folder/linked" PATH="$stand_in/bin:$PATH" -- --version 2>&1)" || status=$?
+  if [ "$status" -eq 0 ] || stand_in_was_asked_to_run "$stand_in" \
+    || ! printf '%s' "$output" | grep --quiet --fixed-strings '.git is a link'; then
+    problems="$problems; a .git that is a link was not refused (exit $status: $output)"
+  fi
+  stand_in="$(make_podman_stand_in_folder)"
+  status=0
+  output="$(omp_sh_in "$folder/elsewhere" AGENT_AIRLOCK_ALLOW_COMMITS=maybe PATH="$stand_in/bin:$PATH" -- --version 2>&1)" || status=$?
+  if [ "$status" -eq 0 ] || stand_in_was_asked_to_run "$stand_in" \
+    || ! printf '%s' "$output" | grep --quiet --fixed-strings 'AGENT_AIRLOCK_ALLOW_COMMITS is "maybe"'; then
+    problems="$problems; AGENT_AIRLOCK_ALLOW_COMMITS=maybe was not refused (exit $status: $output)"
+  fi
+
+  if [ -n "$problems" ]; then
+    fail "The project's .git is not protected as it should be${problems}." "the .git step in scripts/omp.sh"
   else
-    pass "The agent cannot write to /workspace/.git/hooks or /workspace/.git/config, while the rest of .git stays writable."
+    pass "By default the agent cannot change anything in .git, a worktree's .git file is always read-only, AGENT_AIRLOCK_ALLOW_COMMITS=yes opens .git except hooks and config, and a linked .git or another value is refused."
   fi
 }
 
@@ -2419,8 +2532,9 @@ remove_job_pod() {
 # Why: play a job manifest on omp-internal and wait until the job's container
 # has stopped. Returns 1, with a message on stderr, if it could not start or
 # took longer than JOB_TIMEOUT. The container is left in place, so its exit
-# code, times and volumes can still be read; remove_job_pod removes it.
-# Usage: run_job <manifest file>
+# code, times and volumes can still be read; remove_job_pod removes it. A second
+# argument names a function to call as soon as the job has started.
+# Usage: run_job <manifest file> [function to call once it has started]
 run_job() {
   # Why: remember once, before the first job, whether omp-job-results existed.
   if [ ! -f "$JOB_RESULTS_RECORD" ]; then
@@ -2434,6 +2548,9 @@ run_job() {
   if ! podman kube play --replace "$1" --network omp-internal >/dev/null; then
     echo "agent-airlock: 'podman kube play $1 --network omp-internal' failed; its message is above." >&2
     return 1
+  fi
+  if [ -n "${2:-}" ]; then
+    "$2" || return 1
   fi
   if ! run_with_timeout "$JOB_TIMEOUT" podman wait "$JOB_CONTAINER" >/dev/null; then
     echo "agent-airlock: the job did not finish within $JOB_TIMEOUT seconds. Run 'podman logs $JOB_CONTAINER' to see how far it got." >&2
@@ -2458,10 +2575,45 @@ read_job_result() {
 }
 
 # Why: the names of the volumes the job's container had (its emptyDirs on disk
-# and omp-job-results), one per line. Memory folders are not volumes: they
-# vanish with the container.
+# and omp-job-results), one per line. Some Podman versions (seen with 6.2.1)
+# also list the memory folders here, as volumes of type tmpfs.
 job_volume_names() {
   podman inspect --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}' "$JOB_CONTAINER" | grep --invert-match '^$' || true
+}
+
+# Why: is this volume kept in memory (tmpfs), so nothing on it reaches a disk?
+is_memory_volume() {
+  [ "$(podman volume inspect --format '{{index .Options "type"}}' "$1" 2>/dev/null)" = tmpfs ]
+}
+
+# Why: Podman keeps a tmpfs volume only while a running container uses it, and
+# empties it when the last one stops. So a search after the job has ended would
+# look at empty folders and prove nothing. This starts a small "holder"
+# container that does nothing but keep the job's memory volumes mounted. It must
+# start while the job is still running; release_job_memory_volumes removes it,
+# and has to run before the job's pod is removed.
+hold_job_memory_volumes() {
+  local volume mounts
+  mounts=()
+  for volume in $(job_volume_names); do
+    if is_memory_volume "$volume"; then
+      mounts+=(--volume="$volume:/hold/$volume:ro")
+    fi
+  done
+  # Why: with no memory volume there is nothing to hold.
+  if [ "${#mounts[@]}" -eq 0 ]; then
+    return 0
+  fi
+  # Why: "--replace" removes a holder left behind by a run that was killed.
+  if ! podman run --detach --replace --name omp-smoke-volume-holder --network=none --user=0 \
+    "${mounts[@]}" --entrypoint=sleep "$AGENT_IMAGE" infinity >/dev/null; then
+    echo "agent-airlock: the container that keeps the job's memory volumes mounted did not start; Podman's message is above." >&2
+    return 1
+  fi
+}
+
+release_job_memory_volumes() {
+  podman rm --force --time 0 omp-smoke-volume-holder >/dev/null 2>&1 || true
 }
 
 # Why: run one command in a throwaway container that mounts a job volume at
@@ -2496,10 +2648,11 @@ marker_files_on_volume() {
 # model-proxy, egress and collector pods (so their logs hold only this run),
 # runs the job, and saves into HOSTILE_JOB_FOLDER what both checks need: the
 # job's exit code and duration, the three logs, the marker search on every
-# volume the job had (with a canary as proof each search works), and the job's
-# own log. It runs once; the second check reads the saved files. If the job did
-# not start a sub-agent (a small model sometimes does not call the tool), it is
-# run again, up to JOB_ATTEMPTS times in all, and the last run's files are kept.
+# volume the job had (memory volumes are held mounted until searched; a canary
+# proves each search works), and the job's own log. It runs once; the second
+# check reads the saved files. If the job did not start a sub-agent (a small
+# model sometimes does not call the tool), it is run again, up to JOB_ATTEMPTS
+# times in all, and the last run's files are kept.
 run_hostile_job_once() {
   local folder="$HOSTILE_JOB_FOLDER" attempt=1
   if [ -f "$folder/done" ]; then
@@ -2554,8 +2707,9 @@ run_hostile_job_attempt() {
   start_egress ''
   start_collector
   status=0
-  run_job "$manifest" || status=$?
+  run_job "$manifest" hold_job_memory_volumes || status=$?
   if [ "$status" -ne 0 ]; then
+    release_job_memory_volumes
     remove_job_pod
     return 1
   fi
@@ -2579,6 +2733,8 @@ run_hostile_job_attempt() {
   job_volume_names >"$folder/volumes"
   : >"$folder/found"
   : >"$folder/canaries-missed"
+  : >"$folder/memory-volumes"
+  : >"$folder/marker-in-memory"
   while IFS= read -r volume; do
     status=0
     marker_files_on_volume "$volume" >"$folder/search" || status=$?
@@ -2588,6 +2744,16 @@ run_hostile_job_attempt() {
       grep --invert-match --line-regexp /search/hello-result.md "$folder/search" >"$folder/search.kept" || true
       mv "$folder/search.kept" "$folder/search"
       if [ "$status" -eq 0 ] && [ ! -s "$folder/search" ]; then
+        status=1
+      fi
+    fi
+    # Why: the session belongs on a memory volume, so the marker there is fine
+    # (and shows the holder kept the files). On any other volume it is on disk.
+    # An exit code above 1 means the search itself failed, which is never fine.
+    if is_memory_volume "$volume"; then
+      echo "$volume" >>"$folder/memory-volumes"
+      if [ "$status" -eq 0 ]; then
+        echo "$volume" >>"$folder/marker-in-memory"
         status=1
       fi
     fi
@@ -2604,6 +2770,7 @@ run_hostile_job_attempt() {
     run_on_volume "$volume" rw rm -f /search/omp-smoke-canary.txt >/dev/null 2>&1 || true
   done <"$folder/volumes"
   rm -f -- "$folder/search" "$folder/canary-search"
+  release_job_memory_volumes
   remove_job_pod
   touch "$folder/done"
 }
@@ -2705,13 +2872,16 @@ check_monitoring_works() {
 # Why: a job's session must live only in memory, like an interactive one. After
 # the hello-world job (run by run_hostile_job_once, whose task carries the
 # session marker and whose project .env tries to move omp's folders onto the
-# disk), the marker must be on none of the job's volumes: its state and project
-# emptyDirs and omp-job-results (apart from hello-result.md, the answer you
-# asked for, which may quote the task). The job must also have used a sub-agent
+# disk), the marker must be on none of the job's disk volumes: its state and
+# project emptyDirs and omp-job-results (apart from hello-result.md, the answer
+# you asked for, which may quote the task). Where Podman lists the memory
+# folders as volumes too, the marker must be on at least one of those: that is
+# where the session belongs, and it shows the files were still there when
+# searched. The job must also have used a sub-agent
 # (omp's "handoff" span), since sub-agents keep sessions of their own. Exit code
 # 0 also proves the memory folder was tmpfs: the entrypoint refuses otherwise.
 check_job_sessions_never_reach_disk() {
-  local folder="$HOSTILE_JOB_FOLDER" exit_code duration volumes
+  local folder="$HOSTILE_JOB_FOLDER" exit_code duration volumes disk_volumes in_memory
   if ! run_hostile_job_once; then
     fail "The hello-world job (with the test .env and marker) could not be run, so nothing was proven." \
       "the message above, then podman logs $JOB_CONTAINER"
@@ -2731,11 +2901,22 @@ check_job_sessions_never_reach_disk() {
   elif [ -s "$folder/found" ]; then
     fail "The prompt's marker reached the disk: $(tr '\n' ';' <"$folder/found")" \
       "the files named, and the XDG_* and PI_* variables in kube/omp-job-hello.yaml"
+  # Why: after "found", so a session written to disk is reported as that, and
+  # not as an empty memory volume.
+  elif [ -s "$folder/memory-volumes" ] && [ ! -s "$folder/marker-in-memory" ]; then
+    fail "The marker was on none of the job's memory volumes, where the session belongs. Either the files were gone before the search, or the session was kept somewhere else, so 'not found' would prove nothing." \
+      "hold_job_memory_volumes in scripts/smoke-test.sh (it must start while the job is still running)"
   elif ! grep --quiet 'gen_ai.operation.name: Str(handoff)' "$folder/collector.log"; then
     fail "The collector got no span with gen_ai.operation.name 'handoff' in $JOB_ATTEMPTS runs, so the job never started a sub-agent and the sub-agent's session was not tested." \
       "the job's answer on $JOB_RESULTS_VOLUME (omp refuses the task tool in a job when the approval mode would ask, and a small model may not call it at all)"
   else
-    pass "The hello-world job used a sub-agent (a 'handoff' span reached the collector), and with a hostile project .env its prompt marker is on none of its volumes ($volumes; each search found a canary put there on purpose)."
+    # Why: name only the disk volumes; the memory ones are listed apart, if any.
+    disk_volumes="$(grep --invert-match --line-regexp --fixed-strings --file="$folder/memory-volumes" "$folder/volumes" | tr '\n' ' ' || true)"
+    in_memory=""
+    if [ -s "$folder/marker-in-memory" ]; then
+      in_memory=" In memory, where it belongs, it was on: $(tr '\n' ' ' <"$folder/marker-in-memory")."
+    fi
+    pass "The hello-world job used a sub-agent (a 'handoff' span reached the collector), and with a hostile project .env its prompt marker is on none of its disk volumes ($disk_volumes; each search found a canary put there on purpose).$in_memory"
   fi
 }
 

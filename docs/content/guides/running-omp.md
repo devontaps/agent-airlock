@@ -152,9 +152,49 @@ Set these in your shell before running the script. They are read on your machine
 | `AGENT_AIRLOCK_STATE_VOLUME` | The volume that keeps omp's settings. | `omp-state` |
 | `AGENT_AIRLOCK_HELPER_MODEL` | The model for sub-agents and reviewers, as `model-proxy/<model>`. | `model-proxy/qwen2.5:3b` |
 | `AGENT_AIRLOCK_IMAGE` | The image to run. A name with `browser` in it gets more shared memory. | `localhost/agent-airlock` |
+| `AGENT_AIRLOCK_ALLOW_COMMITS` | `yes` lets the agent commit. Read [Git and commits](#git-and-commits) first. | `no` |
 
 The session lives in memory, so `AGENT_AIRLOCK_SESSION_SIZE` sets how much it can hold. A value that isn't a size,
 such as `lots`, stops the script with a plain message before anything starts.
+
+#### Git and commits
+
+Git runs programs on your machine that a project's `.git` folder can name, such as hooks. So by default `omp.sh`
+mounts `.git` read-only: the agent can read the history and see what changed, but it can't commit, and you commit its
+work yourself.
+
+To let the agent commit, set `AGENT_AIRLOCK_ALLOW_COMMITS=yes`:
+
+```sh
+AGENT_AIRLOCK_ALLOW_COMMITS=yes /path/to/agent-airlock/scripts/omp.sh
+```
+
+Then only `.git/hooks` and `.git/config` are read-only. That stops a direct change, but an agent can get around it,
+for example with a `.git/commondir` file, so use it only when you trust the task and the code.
+
+!!! warning
+    The read-only mount does not cover every case:
+
+    - a project folder with no `.git`: the agent can run `git init` and add hooks;
+    - a new repository the agent makes in a subfolder;
+    - submodules and repositories that are already in subfolders. Their `.git` stays writable, and `git status` at the
+      top of the project can run what the agent puts there;
+    - a folder that Git treats as a repository although it has no `.git` (it holds `HEAD`, `objects` and `refs`). To
+      make Git on your machine refuse these, run `git config --global safe.bareRepository explicit`;
+    - hooks kept in normal project folders through `core.hooksPath`, such as `.githooks/` or `.husky/`. The agent can
+      edit those files. The same goes for a
+      single hook in `.git/hooks` that is a link to a file in the project.
+
+    Before you run `git` after a session in a project like these, check what the agent changed in those places. A shell
+    prompt that shows Git status runs `git` for you.
+
+In a worktree or submodule, `.git` is a small file that says where the real Git folder is. The file is always
+read-only. If the real folder is outside the project, the agent can't see it, so it can't commit. A real folder
+directly inside the project, such as `.bare`, is protected like a `.git` folder. `omp.sh` refuses to start when it is
+deeper than that, shares another folder inside the project (`commondir`), or is not there. A `.git` that is a link is
+refused, and so is a linked `.git/hooks` or `.git/config`.
+
+This is about `scripts/omp.sh`. In a cluster the project is on a volume, not on your machine.
 
 #### Your own starter settings
 
