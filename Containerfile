@@ -6,9 +6,11 @@
 #
 # Stages (a stage is one "FROM" block; --target picks which one to build):
 #   install       downloads omp from the committed lockfile
+#   debian-updated  Debian with its latest fixes; base and egress start from it
 #   base          the agent image's inside: Debian + tools + omp, non-root user
 #   with-browser  base plus Chromium, for the optional browser tool
-#   egress        the allowlist proxy (tinyproxy, default-deny)
+#   egress-files  installs tinyproxy and collects the files it needs
+#   egress        the allowlist proxy (tinyproxy, default-deny) on an empty image
 #   runtime       the plain agent image (last, so a plain build gives this one)
 #
 # How to build, from the repository root:
@@ -23,6 +25,8 @@ ARG BUN_VERSION=1.4.5
 # contents), so a rebuild can never pick up a changed image by surprise. The
 # digest is the multi-architecture "index" digest, so the same line works on
 # x86-64 and ARM machines. Checked on 2026-11-28.
+# The packages inside are NOT pinned: the images that ship upgrade them, so a fresh build
+# (for example with --no-cache) takes the fixes published since the image was made.
 # To refresh a digest, from a machine with Podman:
 #   podman pull docker.io/library/debian:13-slim
 #   podman image inspect --format '{{.RepoDigests}}' docker.io/library/debian:13-slim
@@ -53,10 +57,21 @@ RUN bun install --frozen-lockfile --ignore-scripts --production \
  && rm --recursive --force /root/.bun /root/.omp
 
 # ---------------------------------------------------------------------------
+# Stage debian-updated: the pinned Debian with the latest fixes
+# ---------------------------------------------------------------------------
+# Why: everything Debian that ships (the agent image and the egress proxy's files) starts here,
+# so the fixes published after the pinned image was made are taken in one place.
+FROM ${DEBIAN_IMAGE} AS debian-updated
+RUN apt-get update \
+ && apt-get upgrade -y \
+ && apt-get autoremove -y \
+ && rm --recursive --force /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
 # Stage base: the agent's inside
 # ---------------------------------------------------------------------------
 # Why: Debian (glibc) is needed because omp's native addon is built for glibc.
-FROM ${DEBIAN_IMAGE} AS base
+FROM debian-updated AS base
 
 # Why: git and ripgrep are tools the agent uses; ca-certificates lets it check
 # HTTPS certificates. --no-install-recommends keeps the image small, and
@@ -152,13 +167,32 @@ ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
 # tinyproxy with default-deny, so only domains listed in the allowlist (a file
 # mounted from kube/omp-egress.yaml) are reachable. It runs as user 10001 and
 # writes no files, so it works on a read-only root filesystem.
-FROM ${DEBIAN_IMAGE} AS egress
+# Stage egress-files: install tinyproxy, then collect only what it needs into /rootfs
+FROM debian-updated AS egress-files
 
-# Why: tinyproxy is the proxy. The apt lists are deleted in the same step so they
-# do not stay in the image, and --no-install-recommends keeps extra packages out.
+# Why: tinyproxy is the proxy. --no-install-recommends keeps extra packages out.
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends tinyproxy-bin \
     && rm --recursive --force /var/lib/apt/lists/*
+
+# Why: the final image is empty, so copy in the program and the libraries it loads. "ldd" lists
+# them, so this also works on ARM, where the paths differ. The package records (what dpkg knows
+# about each copied file's package) let vulnerability scanners see which versions are shipped.
+RUN set -eu; \
+    files="/usr/bin/tinyproxy $(ldd /usr/bin/tinyproxy | grep -o '/[^ ]*')"; \
+    mkdir --parents /rootfs/etc /rootfs/var/lib/dpkg/status.d; \
+    cp /usr/lib/os-release /rootfs/etc/os-release; \
+    for file in $files; do \
+      cp --parents --dereference "$file" /rootfs; \
+      package=$(dpkg-query --search "$(readlink --canonicalize "$file")" | cut --delimiter=: --fields=1); \
+      dpkg-query --status "$package" >"/rootfs/var/lib/dpkg/status.d/$package"; \
+      cp --parents "/usr/share/doc/$package/copyright" /rootfs; \
+    done
+
+# Stage egress: the proxy on an empty image
+# Why: "scratch" has no shell, no package manager and nothing to attack but the proxy.
+FROM scratch AS egress
+COPY --from=egress-files /rootfs/ /
 
 # Why: the proxy's settings. The allowlist itself is not in the image; it is
 # mounted at /etc/omp-egress/allowlist when the container starts.
@@ -172,7 +206,7 @@ EXPOSE 8888
 
 # Why: "-d" keeps tinyproxy in the foreground so it is the container's main
 # process and its log goes to the console, where "podman logs" shows it.
-ENTRYPOINT ["tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"]
+ENTRYPOINT ["/usr/bin/tinyproxy", "-d", "-c", "/etc/tinyproxy/tinyproxy.conf"]
 
 # ---------------------------------------------------------------------------
 # Stage runtime: the plain agent image

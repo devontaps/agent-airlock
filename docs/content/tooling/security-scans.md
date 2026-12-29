@@ -63,8 +63,8 @@ operating system packages and the programs. It covers the five images in `script
 - `scripts/build-image-archive.sh` builds the image with Podman, the way `setup.sh` does, and saves it as a file.
 - Syft lists the packages. Grype and Trivy check them.
 - A **Critical** vulnerability that has a fix fails the run. **High** findings are only listed in the run summary,
-  because most of them are packages in the base images that need the pinned base image to be bumped. Grype's table
-  lists every finding that has a fix, at any severity.
+  because each build already upgrades the base image's packages, so what is left
+  has no fix there yet or is inside a program. Grype's table lists every finding that has a fix, at any severity.
 - `.grype.yaml` applies to Grype only, so the accepted `zod` finding is marked there. Trivy does not read it and still
   lists that finding. It is High, so it does not fail the run.
 
@@ -72,8 +72,8 @@ On pull requests and pushes it runs only when something an image is built from c
 (Ollama and so on) are not scanned yet.
 
 !!! note
-    A first run will probably show High findings in the egress and agent images. Treat the list as a to-do for the
-    next base image bump. Whether Syft and Grype accept the saved image file the way the workflow passes it has not
+    A first run will probably show High findings in the egress and agent images. Treat the list as a to-do for
+    later. Whether Syft and Grype accept the saved image file the way the workflow passes it has not
     been checked on GitHub yet.
 
 ## Collector update reminder (`collector-updates.yml`)
@@ -98,6 +98,13 @@ bash scripts/check-collector-updates.sh
 It prints one line per part and ends with the number of parts that are behind.
 
 ## Pinned base images
+
+The base images are pinned, but the packages in the images that ship are not. The agent image and the
+egress proxy's files come from one shared stage that upgrades Debian's packages, and the model-proxy upgrades the
+certificate list it copies. The egress image is `scratch` plus `tinyproxy`, the libraries it loads, and their package
+records, which let scanners see the versions. The docs image is `scratch` plus the Caddy program, so only a newer Caddy
+image changes it. So two builds on different days can differ. Build-only stages are not upgraded, because nothing from
+their system is shipped. Podman and Docker cache these steps: build with `--no-cache` to take new fixes.
 
 The Go builds use a pinned Go image: `docker.io/library/golang:1.26`, fixed by its digest in
 `model-proxy/Containerfile` and `otel-collector/Containerfile`. The digest is the multi-architecture index, so one

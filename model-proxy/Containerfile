@@ -22,6 +22,11 @@ ARG GO_IMAGE=docker.io/library/golang:1.26@sha256:32e4116251cf38ec753a68834050bf
 # ---------------------------------------------------------------------------
 # Why: the Go toolchain is large and must not end up in the final image.
 FROM ${GO_IMAGE} AS build
+# Why: the final image takes its certificate list from this stage, so that one package is brought up
+# to date. Nothing else from this stage's system is shipped.
+RUN apt-get update \
+ && apt-get install -y --only-upgrade ca-certificates \
+ && rm --recursive --force /var/lib/apt/lists/*
 WORKDIR /src
 
 # Why: copy only the module file and the Go sources (the proxy has no

@@ -45,6 +45,9 @@ not say.
 - **bash 3.2 safe and POSIX flags**, so stock macOS works with no GNU tools. `.gitattributes` forces LF line endings.
 - **Local model only for now.** The model-proxy always sends to one fixed upstream, so another model service can be
   added later without touching the agent.
+- **Shipped images stay minimal but take current fixes** (the user's choice, 2026-12-29). Upgrade once per base, in
+  what ships (`debian-updated`, the proxy's certificates), not in throwaway build stages. The docs and egress images are
+  `scratch` with only what they run; the egress image keeps package records so scanners can see it.
 - **`OLLAMA_CONTEXT_LENGTH=16384` is required.** With the default (4096) omp's first message is cut off and the job
   fails. `OLLAMA_KEEP_ALIVE=30m` avoids slow reloads on a CPU.
 
@@ -76,7 +79,7 @@ it when you change something it states.
   the check searched emptied folders. The check now holds those volumes mounted until searched. It passed when run by
   itself and failed with the holder switched off.
   Later the same day, with that fix and the Git protection below, one full run passed: 42 passed, 0 failed, 0 skipped
-  (on `7e65a7a` plus uncommitted changes; images not rebuilt again).
+  (on `7e65a7a` plus the changes later committed as `f56fa7a`; images not rebuilt again).
   `tests/entrypoint-test.sh`: 9 passed, 0 failed, run the same day. The Go tests need `CGO_ENABLED=0` here (no `gcc`).
 - **Git protection (changed 2026-12-29).** `scripts/omp.sh` now mounts all of `.git` read-only (a worktree's `.git`
   file always), refuses a `.git` that is a link, and `AGENT_AIRLOCK_ALLOW_COMMITS=yes` goes back to locking only
@@ -88,6 +91,9 @@ it when you change something it states.
 - **Still open, security:** a folder with no `.git`, new or existing repos and submodules in subfolders, bare-style
   folders, and tracked `core.hooksPath` folders stay writable, so programs in them can run on the host. So can the
   opt-in mode. See `running-omp.md`, "Git and commits".
+- **Still open, security (found 2026-12-30):** `tinyproxy` 1.11.2-1 has CVE-2026-54387 (request smuggling, Critical),
+  still unfixed in Debian 13 (marked minor, no security advisory), so the image scan does not fail on it. Debian sid has
+  1.11.3-1.1 with the fix; no upstream release does yet. Whether it gets past the allowlist is not tested.
 - **WSL2: never run.** It will be tested at the first install on a Windows machine. Keep the docs saying "not run"
   until then.
 - Still open: check what the first Linux run left in the `omp-*` volumes (on 2026-12-29 no `omp-*` pod or the odd

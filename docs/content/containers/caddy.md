@@ -10,28 +10,37 @@ single binary and is configured with a short `Caddyfile`. In this image it does 
 docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 ```
 
-The official image runs as root and listens on ports 80 and 443. The second stage of `docs/Containerfile` changes
-that so it suits container platforms:
+The official image runs as root, listens on ports 80 and 443 and carries a whole Alpine system. The last stages of
+`docs/Containerfile` take only the Caddy program out of it and put it on `scratch`, an empty image:
 
 ```dockerfile
-FROM docker.io/library/caddy:2.11.9-alpine@sha256:…
+FROM docker.io/library/caddy:2.11.9-alpine@sha256:… AS caddy
 RUN setcap -r /usr/bin/caddy
+
+FROM scratch
+COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+COPY --from=caddy /etc/mime.types /etc/mime.types
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /docs/site /srv
 ENV XDG_CONFIG_HOME=/tmp/caddy/config XDG_DATA_HOME=/tmp/caddy/data
 USER 10001:10001
 EXPOSE 8080
+CMD ["/usr/bin/caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 ```
 
 | Line | Why |
 |---|---|
+| `FROM scratch` | An empty image: no shell, package manager or system libraries to attack or patch. |
+| `COPY --from=caddy` | Caddy is a static program, so it runs with no libraries. Fixes for it come with a newer Caddy image. |
+| `COPY mime.types` | The list of file types. Without it, fonts and web manifests are served with no `Content-Type`. |
 | `setcap -r` | The binary ships with permission to bind ports below 1024. Port 8080 doesn't need it, and platforms that drop all capabilities can refuse to start a binary that asks for one. |
-| `COPY Caddyfile` | Replaces the image's example config. |
+| `COPY Caddyfile` | The config Caddy runs with. |
 | `COPY --from=build` | Takes only the built site from the Zensical stage. |
 | `ENV XDG_*` | Caddy keeps state under these folders. Pointing them at `/tmp` lets the rest of the filesystem be read-only. |
 | `USER 10001:10001` | A numeric non-root user, so Kubernetes' `runAsNonRoot` can verify it. |
 
-The image's default command, `caddy run --config /etc/caddy/Caddyfile --adapter caddyfile`, is kept.
+There is no shell in the image, so `podman exec … sh` does not work. To look inside, use `podman export` on a
+container, or read `docs/Containerfile`.
 
 ## The Caddyfile
 
