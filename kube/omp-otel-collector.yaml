@@ -128,16 +128,16 @@ data:
           - error.type
         summary: silent
 
-      # Why: group data for a moment before writing it, so the log gets fewer,
-      # larger entries.
-      batch: {}
-
     # exporters: where data goes out.
     exporters:
       # Why: "debug" writes what is left to the collector's own log, in full
       # ("detailed"), so you and the smoke test can read it with "podman logs".
       debug:
         verbosity: detailed
+        # Why: group data for a moment before writing it, so the log gets fewer, larger entries. Each
+        # exporter does its own grouping, so one added later (for a central collector) needs this too.
+        sending_queue:
+          batch: {}
 
     # service: which of the parts above are switched on, and in what order.
     service:
@@ -150,15 +150,15 @@ data:
         # Why: traces (spans) and metrics only. There is deliberately no "logs"
         # pipeline: a log record's body is free text, so logs are never kept.
         # The processors run in the order listed: limit memory, drop span
-        # events, empty the fields redaction cannot see, apply the allowlist,
-        # then batch.
+        # events, empty the fields redaction cannot see, then apply the
+        # allowlist.
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, filter, transform, redaction, batch]
+          processors: [memory_limiter, filter, transform, redaction]
           exporters: [debug]
         metrics:
           receivers: [otlp]
-          processors: [memory_limiter, filter, transform, redaction, batch]
+          processors: [memory_limiter, filter, transform, redaction]
           exporters: [debug]
 ---
 # Deployment: tells Kubernetes (or Podman) to keep one copy of the collector running.

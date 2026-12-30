@@ -746,8 +746,8 @@ check_collector_keeps_only_allowlisted_fields() {
       "the sender's output: $(printf '%s' "$sender_output" | tail -n 3 | tr '\n' ' ')"
     return 0
   fi
-  # Why: the batch processor holds data for a moment before the debug exporter
-  # writes it, so wait (up to 30 seconds) until both the span's token count and
+  # Why: the debug exporter holds data for a moment to group it before writing
+  # it, so wait (up to 30 seconds) until both the span's token count and
   # the test metric are in the log, instead of sleeping a fixed time.
   until collector_log="$(podman logs omp-otel-collector-pod-omp-otel-collector 2>&1)" \
     && printf '%s' "$collector_log" | grep --quiet 'gen_ai.usage.input_tokens' \
@@ -2716,8 +2716,8 @@ run_hostile_job_attempt() {
   job_exit_code_and_duration >"$folder/exit-and-duration"
   podman logs "$JOB_CONTAINER" >"$folder/job.log" 2>&1 || true
 
-  # Why: omp sends its last telemetry as it exits, and the collector's batch
-  # step holds it for a moment, so wait (up to 30 seconds) for a token count.
+  # Why: omp sends its last telemetry as it exits, and the collector's exporter
+  # holds it for a moment to group it, so wait (up to 30 seconds) for a token count.
   until podman logs omp-otel-collector-pod-omp-otel-collector 2>&1 | grep --quiet 'gen_ai.usage.input_tokens' || [ "$waited" -gt 30 ]; do
     waited=$((waited + 1))
     sleep 1

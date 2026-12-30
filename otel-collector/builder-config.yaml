@@ -27,12 +27,10 @@ receivers:
   - gomod: go.opentelemetry.io/collector/receiver/otlpreceiver v1.73.0
 
 # Why: processors change data on its way through. memorylimiter stops the
-# collector using too much memory; batch groups data before it is written;
-# redaction, filter and transform remove every field that is not on our
-# allowlist (see the ConfigMap in kube/omp-otel-collector.yaml for how).
+# collector using too much memory. Redaction, filter and transform remove every
+# field that is not on our allowlist (see the ConfigMap in kube/omp-otel-collector.yaml for how).
 processors:
   - gomod: go.opentelemetry.io/collector/processor/memorylimiterprocessor v0.167.0
-  - gomod: go.opentelemetry.io/collector/processor/batchprocessor v0.167.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/redactionprocessor v0.167.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.167.0
   - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v1.6.0
